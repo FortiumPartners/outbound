@@ -9,6 +9,7 @@
     "test:headers": "tsx test/security-headers.test.ts",
     "test:schemas": "tsx test/schemas.test.ts",
     "test:cors": "tsx test/cors.test.ts",
+    "digest": "node dist/scripts/send-digest.js",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev"
