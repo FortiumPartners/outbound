@@ -62,7 +62,9 @@ export function checkCompanyMatch(
   if (!card) return { ok: true };
 
   const detail = compact(detailCompany ?? '');
-  if (detail && (detail.includes(card) || card.includes(detail))) return { ok: true };
+  // Exact match only: "Acme" must not vouch for "Acme Health Systems". Near
+  // misses fall through to the page-text check below.
+  if (detail && detail === card) return { ok: true };
 
   // The parsed company can be wrong (loose regex), so consult the page text before rejecting.
   if (detailText) {

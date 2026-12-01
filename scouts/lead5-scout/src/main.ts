@@ -913,8 +913,14 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
       // A failure after the click can leave the browser on a detail page; every later
       // card lookup would then time out. Return to the results page before continuing.
       if (page.url() !== resultsUrl) {
-        await page.goto(resultsUrl, { waitUntil: 'networkidle', timeout: 30000 });
-        await page.waitForSelector('.itemTitleBlack', { timeout: 15000 });
+        try {
+          await page.goto(resultsUrl, { waitUntil: 'networkidle', timeout: 30000 });
+          await page.waitForSelector('.itemTitleBlack', { timeout: 15000 });
+        } catch (recoveryError) {
+          // Can't get back to the results page: stop, but keep what was already extracted.
+          console.log(`    Could not return to results (${(recoveryError as Error).message}); stopping after ${opportunities.length} opportunities`);
+          break;
+        }
       }
     }
   }

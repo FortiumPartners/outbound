@@ -50,6 +50,10 @@ const cases: Array<[string, () => void]> = [
   ['cannot verify when the card company is unknown', () => {
     assert.deepEqual(checkCompanyMatch('', 'CompuGroup Medical'), { ok: true });
   }],
+  ['a parsed company that only contains the card name is not a match', () => {
+    assert.deepEqual(checkCompanyMatch('Acme', 'Acme Health Systems'), { ok: false, reason: 'company-mismatch' });
+    assert.deepEqual(checkCompanyMatch('Acme Health Systems', 'Acme'), { ok: false, reason: 'company-mismatch' });
+  }],
 ];
 
 let failed = 0;
