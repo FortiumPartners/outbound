@@ -106,7 +106,8 @@ services:
       - key: OUTBOUND_API_KEY
         sync: false
 
-  # Daily digest of new Lead5 signals - 8am ET (13:00 UTC), after the 11:00 scout run
+  # Daily digest of new Lead5 signals to Sam (Grok Bot sales bot) - 13:00 UTC
+  # (8am EST / 9am EDT), after the 11:00 scout run
   - type: cron
     name: outbound-digest
     runtime: docker
@@ -120,7 +121,9 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
-      - key: SLACK_WEBHOOK_URL
+      - key: SALES_WEBHOOK_URL
+        sync: false
+      - key: SALES_WEBHOOK_KEY
         sync: false
 
   # StateScoop Scout - monitors gov tech executive moves via RSS
