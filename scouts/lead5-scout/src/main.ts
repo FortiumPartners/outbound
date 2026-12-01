@@ -9,6 +9,7 @@ import 'dotenv/config';
 import { chromium, Browser, Page } from 'playwright';
 import { loadConfig, Config } from './config.js';
 import { OutboundClient, SignalPayload } from './outbound-client.js';
+import { checkCompanyMatch, checkDetailUrl } from './card-guard.js';
 
 interface Opportunity {
   id: string;
@@ -645,12 +646,17 @@ async function extractCompanyContacts(page: Page): Promise<CompanyContact[]> {
   return companyContacts;
 }
 
-async function extractDetailPageData(page: Page, cardText: string): Promise<DetailPageData> {
+async function extractDetailPageData(
+  page: Page,
+  cardText: string,
+  cardCompany: string
+): Promise<DetailPageData> {
   try {
     // 1. Basic page data via evaluate
     const pageData = await page.evaluate(() => {
       const result: {
         fullDescription?: string;
+        pageText?: string;
         company?: string;
         metro?: string;
         industry?: string;
@@ -658,6 +664,7 @@ async function extractDetailPageData(page: Page, cardText: string): Promise<Deta
       } = {};
 
       const bodyText = document.body.textContent || '';
+      result.pageText = bodyText.slice(0, 20000);
 
       // Try to get full description from main content area
       const descriptionSelectors = [
@@ -736,6 +743,16 @@ async function extractDetailPageData(page: Page, cardText: string): Promise<Deta
       return result;
     });
 
+    // Verify this is the card's company BEFORE reading contacts (issue #19)
+    const companyCheck = checkCompanyMatch(cardCompany, pageData.company, pageData.pageText);
+    if (!companyCheck.ok) {
+      return {
+        company: pageData.company,
+        enrichmentStatus: 'skipped',
+        enrichmentError: `${companyCheck.reason}: card "${cardCompany}" vs detail "${pageData.company ?? 'unknown'}"`,
+      };
+    }
+
     // 2. Extract contacts from page
     // Company contacts are executives at the portfolio company (CEO, CFO, HR, etc.)
     const companyContacts = await extractCompanyContacts(page);
@@ -808,30 +825,59 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
   const cardsToProcess = opportunityCards.slice(0, maxResults);
 
   // 2. Click each card to navigate to detail page
+  const seenDetailUrls = new Set<string>();
+  let lastDetailUrl: string | null = null;
   for (let i = 0; i < cardsToProcess.length; i++) {
     const card = cardsToProcess[i];
     console.log(`  [${i + 1}/${cardsToProcess.length}] Processing: ${card.title.slice(0, 50)}...`);
 
     try {
-      // Click the card
-      const itemSelector = `.itemTitleBlack:has-text("${card.title.slice(0, 30)}")`;
-      await page.locator(itemSelector).first().click({ timeout: 5000 });
+      // Click the card by its position among all .itemTitleBlack elements, never by a
+      // text prefix (titles share prefixes, so a prefix match can hit an earlier card).
+      const cardLocator = page.locator('.itemTitleBlack').nth(card.index);
+      const liveTitle = ((await cardLocator.textContent({ timeout: 5000 })) || '').trim();
+      if (liveTitle !== card.title) {
+        console.log(`    SKIP card ${card.index}: list order changed (expected "${card.title.slice(0, 40)}", found "${liveTitle.slice(0, 40)}")`);
+        continue;
+      }
+      const listUrl = page.url();
+      await cardLocator.click({ timeout: 5000 });
+
+      // Wait for navigation to finish: the URL must leave the list page
+      await page.waitForURL((u) => u.toString() !== listUrl, { timeout: 15000 });
       await page.waitForTimeout(3000);
 
       // Capture URL
       const detailUrl = page.url();
       console.log(`    URL: ${detailUrl}`);
 
-      if (detailUrl.includes('ArticleDetails')) {
+      const urlCheck = checkDetailUrl(detailUrl, lastDetailUrl, seenDetailUrls);
+      if (!urlCheck.ok) {
+        console.log(`    SKIP card ${card.index} "${card.title.slice(0, 40)}": ${urlCheck.reason} (${detailUrl})`);
+        await page.goBack();
+        await page.waitForTimeout(2000);
+        continue;
+      }
+      seenDetailUrls.add(detailUrl);
+      lastDetailUrl = detailUrl;
+
+      {
         // Extract ID from URL (alphanumeric, not just digits)
         const idMatch = detailUrl.match(/ArticleDetails\/([a-zA-Z0-9]+)/);
         const id = idMatch ? idMatch[1] : slugify(card.title);
 
-        // Extract data while ON detail page
-        const enrichedData = await extractDetailPageData(page, card.cardText);
-
         // Parse company/metro from card text
         const company = extractCompanyFromText(card.title, card.cardText);
+
+        // Extract data while ON detail page; verifies the page matches the card's company first
+        const enrichedData = await extractDetailPageData(page, card.cardText, company);
+        if (enrichedData.enrichmentStatus === 'skipped') {
+          console.log(`    SKIP card ${card.index} "${card.title.slice(0, 40)}": ${enrichedData.enrichmentError} (${detailUrl})`);
+          await page.goBack();
+          await page.waitForTimeout(2000);
+          continue;
+        }
+
         const metro = extractMetroFromText(card.cardText);
         const postedDate = extractDateFromText(card.cardText);
 
@@ -857,8 +903,6 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
         });
 
         console.log(`    OK Extracted: ${cleanTitle.slice(0, 40)} (${company || 'Unknown'})`);
-      } else {
-        console.log(`    Warning: Not a detail page, skipping`);
       }
 
       // Go back to search results
