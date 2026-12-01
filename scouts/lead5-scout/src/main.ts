@@ -10,6 +10,7 @@ import { chromium, Browser, Page } from 'playwright';
 import { loadConfig, Config } from './config.js';
 import { OutboundClient, SignalPayload } from './outbound-client.js';
 import { checkCompanyMatch, UrlTracker } from './card-guard.js';
+import { extractCompanyFromTitle, isPlausibleCompany } from './company-parse.js';
 
 interface Opportunity {
   id: string;
@@ -232,9 +233,9 @@ function slugify(s: string): string {
 }
 
 function extractCompanyFromText(title: string, cardText: string): string {
-  // Pattern 1: "at Company Name" in title (case insensitive start)
-  const atMatch = title.match(/\bat\s+([A-Z][^,\n]+?)(?:\s*(?:by|$))/i);
-  if (atMatch) return atMatch[1].trim();
+  // Title shapes ("at X", "with X", "X Seeks CTO", "X CIO Vacancy"): see company-parse.ts
+  const fromTitle = extractCompanyFromTitle(title);
+  if (fromTitle) return fromTitle;
 
   // Pattern 2: "at CompanyName by Lead5" in card text
   const cardAtMatch = cardText.match(/at\s+([A-Z][^,\n]+?)\s+by\s+Lead5/i);
@@ -243,14 +244,6 @@ function extractCompanyFromText(title: string, cardText: string): string {
   // Pattern 3: "Potential CTO Opportunity at CompanyName"
   const potentialMatch = cardText.match(/Potential\s+\w+\s+Opportunity\s+at\s+([A-Z][^\n]+?)\s+by/i);
   if (potentialMatch) return potentialMatch[1].trim();
-
-  // Pattern 4: "Company Name CIO Vacancy" - title starts with company name
-  const titleCompanyMatch = title.match(/^([A-Z][a-zA-Z\s&.',-]+?)(?:\s+(?:CIO|CTO|CFO|CEO|Chief|VP|Vice|Director|President)\s)/i);
-  if (titleCompanyMatch) return titleCompanyMatch[1].trim();
-
-  // Pattern 5: "CIO Open at Company Name" - position first
-  const openAtMatch = title.match(/(?:CIO|CTO|CFO|CEO|Chief|VP|Director|President)\s+(?:Open|Opening|Position|Vacancy)\s+at\s+([A-Z][^,\n]+)/i);
-  if (openAtMatch) return openAtMatch[1].trim();
 
   // Pattern 6: Look for company name pattern in card text (Name followed by Metro)
   const companyMetroMatch = cardText.match(/([A-Z][a-zA-Z\s&.',-]+?)\s+Metro:\s*[A-Za-z]/);
@@ -886,7 +879,8 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
         opportunities.push({
           id,
           title: cleanTitle,
-          company: company || enrichedData.company || 'Unknown Company',
+          // The detail-page parse can return a section heading ("Executive Moves"); never use one as the company.
+          company: company || (isPlausibleCompany(enrichedData.company) ? enrichedData.company : '') || 'Unknown Company',
           metro: metro || enrichedData.metro || '',
           postedDate,
           description: enrichedData.fullDescription?.slice(0, 500) || '',
