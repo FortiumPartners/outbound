@@ -10,7 +10,7 @@
     "dev": "tsx src/main.ts",
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
-    "test": "tsx test/card-guard.test.ts"
+    "test": "tsx test/card-guard.test.ts && tsx test/company-parse.test.ts"
   },
   "dependencies": {
     "dotenv": "^16.3.0",
