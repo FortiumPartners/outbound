@@ -1,21 +1,28 @@
 import assert from 'node:assert/strict';
-import { checkCompanyMatch, checkDetailUrl } from '../src/card-guard.js';
+import { checkCompanyMatch, UrlTracker } from '../src/card-guard.js';
 
 const CGM = 'https://lead5.com/ArticleDetails/6b0c94b2aaaa';
 const WEAVE = 'https://lead5.com/ArticleDetails/7d1e05c3bbbb';
 
 const cases: Array<[string, () => void]> = [
   ['accepts a new detail url', () => {
-    assert.deepEqual(checkDetailUrl(WEAVE, CGM, new Set([CGM])), { ok: true });
+    assert.deepEqual(new UrlTracker().check(WEAVE), { ok: true });
   }],
-  ['rejects the same url as the previous card', () => {
-    assert.deepEqual(checkDetailUrl(CGM, CGM, new Set()), { ok: false, reason: 'url-unchanged' });
-  }],
-  ['rejects a url already seen this run', () => {
-    assert.deepEqual(checkDetailUrl(CGM, WEAVE, new Set([CGM, WEAVE])), { ok: false, reason: 'duplicate-url' });
+  ['rejects a url already accepted this run', () => {
+    const t = new UrlTracker();
+    t.accept(CGM);
+    assert.deepEqual(t.check(CGM), { ok: false, reason: 'duplicate-url' });
   }],
   ['rejects a url that is not a detail page', () => {
-    assert.equal(checkDetailUrl('https://lead5.com/My5Jobs', null, new Set()).ok, false);
+    assert.equal(new UrlTracker().check('https://lead5.com/My5Jobs').ok, false);
+  }],
+  ['a company-mismatched page does not poison its url for the correct card', () => {
+    const t = new UrlTracker();
+    // card 3 (Weave) lands on CGM's page: url checks pass, company check rejects, accept() is NOT called
+    assert.deepEqual(t.check(CGM), { ok: true });
+    assert.equal(checkCompanyMatch('Weave Communications', 'CompuGroup Medical').ok, false);
+    // card 1 (CGM) later opens the same page and must still be processed
+    assert.deepEqual(t.check(CGM), { ok: true });
   }],
   ['rejects card 3 (Weave) landing on CompuGroup Medical', () => {
     assert.deepEqual(checkCompanyMatch('Weave Communications', 'CompuGroup Medical'), { ok: false, reason: 'company-mismatch' });
@@ -26,6 +33,19 @@ const cases: Array<[string, () => void]> = [
   ['falls back to page text when detail company is not parsed', () => {
     assert.deepEqual(checkCompanyMatch('Weave Communications', undefined, 'About Weave Communications'), { ok: true });
     assert.equal(checkCompanyMatch('Weave Communications', undefined, 'CompuGroup Medical contacts').ok, false);
+  }],
+  ['consults page text when the parsed company is wrong (e.g. "growth")', () => {
+    assert.deepEqual(checkCompanyMatch('Weave Communications', 'growth', 'Weave Communications is hiring a CTO'), { ok: true });
+  }],
+  ['rejects when both parsed company and page text miss', () => {
+    assert.deepEqual(checkCompanyMatch('Weave Communications', 'growth', 'CompuGroup Medical contacts'), { ok: false, reason: 'company-mismatch' });
+  }],
+  ['matches page text where adjacent elements are glued together', () => {
+    assert.deepEqual(checkCompanyMatch('Weave Communications', undefined, 'Company:WeaveCommunicationsIndustry'), { ok: true });
+  }],
+  ['finds the company far beyond the first 20k characters of text', () => {
+    const text = 'x '.repeat(30000) + 'Weave Communications';
+    assert.deepEqual(checkCompanyMatch('Weave Communications', undefined, text), { ok: true });
   }],
   ['cannot verify when the card company is unknown', () => {
     assert.deepEqual(checkCompanyMatch('', 'CompuGroup Medical'), { ok: true });

@@ -21,16 +21,31 @@ export function normalizeCompany(name: string): string {
     .trim();
 }
 
-/** The detail URL must be a new ArticleDetails page: changed since the previous card and unseen this run. */
-export function checkDetailUrl(
-  detailUrl: string,
-  previousUrl: string | null,
-  seenUrls: ReadonlySet<string>
-): GuardResult {
-  if (!detailUrl.includes('ArticleDetails')) return { ok: false, reason: 'not-detail-page' };
-  if (previousUrl !== null && detailUrl === previousUrl) return { ok: false, reason: 'url-unchanged' };
-  if (seenUrls.has(detailUrl)) return { ok: false, reason: 'duplicate-url' };
-  return { ok: true };
+/** Normalized with all whitespace removed, so "Weave Communications" matches textContent that glued "WeaveCommunications". */
+function compact(name: string): string {
+  return normalizeCompany(name).replace(/\s+/g, '');
+}
+
+/**
+ * Tracks detail URLs per run. check() asks whether a URL may be processed;
+ * accept() records it once the page has passed every guard. A card rejected
+ * for any other reason must not poison its URL, or the correct card for that
+ * page would later be dropped as a duplicate.
+ * (Unchanged-URL detection is done by page.waitForURL in main.ts, which
+ * throws when the URL never leaves the list page.)
+ */
+export class UrlTracker {
+  private readonly seen = new Set<string>();
+
+  check(detailUrl: string): GuardResult {
+    if (!detailUrl.includes('ArticleDetails')) return { ok: false, reason: 'not-detail-page' };
+    if (this.seen.has(detailUrl)) return { ok: false, reason: 'duplicate-url' };
+    return { ok: true };
+  }
+
+  accept(detailUrl: string): void {
+    this.seen.add(detailUrl);
+  }
 }
 
 /**
@@ -43,21 +58,17 @@ export function checkCompanyMatch(
   detailCompany: string | undefined,
   detailText?: string
 ): GuardResult {
-  const card = normalizeCompany(cardCompany);
+  const card = compact(cardCompany);
   if (!card) return { ok: true };
 
-  const detail = normalizeCompany(detailCompany ?? '');
-  if (detail) {
-    return detail.includes(card) || card.includes(detail)
-      ? { ok: true }
-      : { ok: false, reason: 'company-mismatch' };
-  }
+  const detail = compact(detailCompany ?? '');
+  if (detail && (detail.includes(card) || card.includes(detail))) return { ok: true };
 
+  // The parsed company can be wrong (loose regex), so consult the page text before rejecting.
   if (detailText) {
-    return normalizeCompany(detailText).includes(card)
-      ? { ok: true }
-      : { ok: false, reason: 'company-mismatch' };
+    return compact(detailText).includes(card) ? { ok: true } : { ok: false, reason: 'company-mismatch' };
   }
 
-  return { ok: true };
+  // Nothing to compare against when the parsed company is absent; a wrong parsed company with no text is a mismatch.
+  return detail ? { ok: false, reason: 'company-mismatch' } : { ok: true };
 }

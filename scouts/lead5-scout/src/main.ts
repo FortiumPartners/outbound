@@ -9,7 +9,7 @@ import 'dotenv/config';
 import { chromium, Browser, Page } from 'playwright';
 import { loadConfig, Config } from './config.js';
 import { OutboundClient, SignalPayload } from './outbound-client.js';
-import { checkCompanyMatch, checkDetailUrl } from './card-guard.js';
+import { checkCompanyMatch, UrlTracker } from './card-guard.js';
 
 interface Opportunity {
   id: string;
@@ -664,7 +664,7 @@ async function extractDetailPageData(
       } = {};
 
       const bodyText = document.body.textContent || '';
-      result.pageText = bodyText.slice(0, 20000);
+      result.pageText = bodyText;
 
       // Try to get full description from main content area
       const descriptionSelectors = [
@@ -825,8 +825,7 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
   const cardsToProcess = opportunityCards.slice(0, maxResults);
 
   // 2. Click each card to navigate to detail page
-  const seenDetailUrls = new Set<string>();
-  let lastDetailUrl: string | null = null;
+  const urlTracker = new UrlTracker();
   for (let i = 0; i < cardsToProcess.length; i++) {
     const card = cardsToProcess[i];
     console.log(`  [${i + 1}/${cardsToProcess.length}] Processing: ${card.title.slice(0, 50)}...`);
@@ -851,15 +850,13 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
       const detailUrl = page.url();
       console.log(`    URL: ${detailUrl}`);
 
-      const urlCheck = checkDetailUrl(detailUrl, lastDetailUrl, seenDetailUrls);
+      const urlCheck = urlTracker.check(detailUrl);
       if (!urlCheck.ok) {
         console.log(`    SKIP card ${card.index} "${card.title.slice(0, 40)}": ${urlCheck.reason} (${detailUrl})`);
         await page.goBack();
         await page.waitForTimeout(2000);
         continue;
       }
-      seenDetailUrls.add(detailUrl);
-      lastDetailUrl = detailUrl;
 
       {
         // Extract ID from URL (alphanumeric, not just digits)
@@ -884,6 +881,8 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
         // Clean up the title
         const cleanTitle = card.title.replace(/\s+by\s+Lead5.*$/i, '').trim();
 
+        // Record the URL only now that the page passed the company check
+        urlTracker.accept(detailUrl);
         opportunities.push({
           id,
           title: cleanTitle,
