@@ -40,7 +40,7 @@ export const createSignalSchema = z.object({
   source: z.string().min(1),
   sourceId: z.string().optional(),
   sourceUrl: z.string().url().optional(),
-  rawPayload: z.record(z.unknown()).optional(),
+  rawPayload: z.record(z.string(), z.unknown()).optional(),
   summary: z.string().optional(),
 });
 

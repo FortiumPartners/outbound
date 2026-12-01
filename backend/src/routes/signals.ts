@@ -1,6 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '../lib/prisma.js';
-import { idParamSchema, paginationSchema } from '../schemas/common.js';
+import { errorResponseSchema, idParamSchema, paginationSchema } from '../schemas/common.js';
 import {
   createSignalSchema,
   updateSignalSchema,
@@ -97,6 +97,7 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
       params: idParamSchema,
       response: {
         200: signalResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
@@ -181,6 +182,7 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
       body: updateSignalSchema,
       response: {
         200: signalResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {

@@ -110,7 +110,7 @@ async function authPlugin(fastify: FastifyInstance): Promise<void> {
 
 export default fp(authPlugin, {
   name: 'auth-plugin',
-  fastify: '4.x',
+  fastify: '5.x',
 });
 
 export { authenticate };

@@ -71,7 +71,7 @@ export const createSegmentSchema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
   type: segmentTypeEnum.default('custom'),
-  rules: z.record(z.unknown()).optional(),
+  rules: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const updateSegmentSchema = createSegmentSchema.partial();
