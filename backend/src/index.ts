@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import { corsOptions } from './lib/cors-options.js';
 import cookie from '@fastify/cookie';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
@@ -37,10 +38,7 @@ async function main() {
   await fastify.register(securityHeadersPlugin);
 
   // CORS - allow credentials for cookies
-  await fastify.register(cors, {
-    origin: true,
-    credentials: true,
-  });
+  await fastify.register(cors, corsOptions);
 
   // Cookie support for session tokens
   await fastify.register(cookie, {
