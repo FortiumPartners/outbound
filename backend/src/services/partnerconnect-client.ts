@@ -6,7 +6,10 @@
  * - Engagements (partner work history)
  * - Resources (available partners with their experience)
  *
- * Uses M2M OAuth authentication via Auth0
+ * Uses M2M OAuth (client_credentials) authentication via Fortium Identity.
+ * PC_AUTH_URL, PC_AUDIENCE and PC_API_BASE have no defaults: the client
+ * refuses to construct without them, so a missing env var fails loudly
+ * instead of pointing at stale infrastructure.
  */
 
 import { PartnerConnectClient, PartnerConnectEngagement, PartnerConnectResource } from './types.js';
@@ -25,7 +28,6 @@ interface PCUserResponse {
   DisplayName: string;
   FirstName: string;
   LastName: string;
-  PrimaryEmail: string;
   LeadershipRoleCode?: string;
   City?: string;
   State?: string;
@@ -35,10 +37,6 @@ interface PCUserResponse {
   AvailabilityNext90?: number;
   Active?: boolean;
 }
-
-const PC_API_BASE = process.env.PC_API_BASE || 'https://prod-v3.fortiumpartners.io/v3/api';
-const PC_AUTH_URL = process.env.PC_AUTH_URL || 'https://prod-fs-fortiumpartners.us.auth0.com/oauth/token';
-const PC_AUDIENCE = process.env.PC_AUDIENCE || 'https://prod-v3.fortiumpartners.io';
 
 /**
  * Mapping of job title patterns to normalized role codes
@@ -142,18 +140,38 @@ interface TokenResponse {
   expires_in: number;
 }
 
+/**
+ * Failure with a short, safe category (stored on the signal and returned by the
+ * API) and a full detail message (server log only).
+ */
+export class PartnerConnectError extends Error {
+  constructor(public readonly category: string, public readonly detail: string) {
+    super(`${category}: ${detail}`);
+    this.name = 'PartnerConnectError';
+  }
+}
+
 export class PartnerConnectClientService {
   private clientId: string;
   private clientSecret: string;
+  private authUrl: string;
+  private audience: string;
+  private apiBase: string;
   private accessToken: string | null = null;
   private tokenExpiry: Date | null = null;
 
   constructor(clientId?: string, clientSecret?: string) {
     this.clientId = clientId || process.env.PC_CLIENT_ID || '';
     this.clientSecret = clientSecret || process.env.PC_CLIENT_SECRET || '';
+    this.authUrl = process.env.PC_AUTH_URL || '';
+    this.audience = process.env.PC_AUDIENCE || '';
+    this.apiBase = process.env.PC_API_BASE || '';
 
     if (!this.clientId || !this.clientSecret) {
       throw new Error('PC_CLIENT_ID and PC_CLIENT_SECRET are required');
+    }
+    if (!this.authUrl || !this.audience || !this.apiBase) {
+      throw new Error('PC_AUTH_URL, PC_AUDIENCE and PC_API_BASE are required');
     }
   }
 
@@ -167,22 +185,29 @@ export class PartnerConnectClientService {
     }
 
     // Fetch new token
-    const response = await fetch(PC_AUTH_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        client_id: this.clientId,
-        client_secret: this.clientSecret,
-        audience: PC_AUDIENCE,
-        grant_type: 'client_credentials',
-      }),
-    });
+    // Fortium Identity uses client_secret_basic and rejects JSON bodies: credentials go
+    // in the Authorization header, the body is form-encoded grant_type + resource only.
+    const basic = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64');
+    let response: Response;
+    try {
+      response = await fetch(this.authUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Authorization': `Basic ${basic}`,
+        },
+        body: new URLSearchParams({
+          grant_type: 'client_credentials',
+          resource: this.audience,
+        }).toString(),
+      });
+    } catch (e) {
+      throw new PartnerConnectError('partnerconnect: network_error', e instanceof Error ? e.message : String(e));
+    }
 
     if (!response.ok) {
       const error = await response.text();
-      throw new Error(`PartnerConnect auth error ${response.status}: ${error}`);
+      throw new PartnerConnectError(`partnerconnect: auth_failed (${response.status})`, `auth error ${response.status}: ${error}`);
     }
 
     const data: TokenResponse = await response.json();
@@ -197,18 +222,26 @@ export class PartnerConnectClientService {
 
   private async request<T>(endpoint: string): Promise<T> {
     const token = await this.getToken();
-    const url = `${PC_API_BASE}${endpoint}`;
+    const url = `${this.apiBase}${endpoint}`;
 
-    const response = await fetch(url, {
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+    } catch (e) {
+      throw new PartnerConnectError('partnerconnect: network_error', e instanceof Error ? e.message : String(e));
+    }
 
     if (!response.ok) {
       const error = await response.text();
-      throw new Error(`PartnerConnect API error ${response.status}: ${error}`);
+      const category = response.status === 401 || response.status === 403
+        ? `partnerconnect: auth_failed (${response.status})`
+        : `partnerconnect: api_error (${response.status})`;
+      throw new PartnerConnectError(category, `API error ${response.status}: ${error}`);
     }
 
     return response.json();
@@ -289,13 +322,10 @@ export class PartnerConnectClientService {
     const results: { client: PartnerConnectClient; engagements: PartnerConnectEngagement[] }[] = [];
 
     for (const client of matchingClients.slice(0, 10)) { // Limit to first 10
-      try {
-        const engagements = await this.getClientEngagements(client.uid);
-        results.push({ client, engagements });
-      } catch {
-        // Skip clients we can't get engagements for
-        results.push({ client, engagements: [] });
-      }
+      // A failed engagement fetch propagates (as PartnerConnectError) so the caller
+      // records it in sourceErrors instead of reporting PartnerConnect as healthy.
+      const engagements = await this.getClientEngagements(client.uid);
+      results.push({ client, engagements });
     }
 
     return results;
@@ -332,17 +362,13 @@ export class PartnerConnectClientService {
   // ============================================================================
 
   /**
-   * Get all active resources (partners)
+   * Get all resources (partners). PartnerConnect ignores an `active` parameter
+   * on /resources, so none is sent. For partners on an active engagement the
+   * API takes /resources?EngagementActive=true, which no caller here needs.
+   * (There is no GET /resources/{uid}; read a resource from this list.)
    */
   async getActiveResources(): Promise<PartnerConnectResource[]> {
-    return this.request<PartnerConnectResource[]>('/resources?active=true');
-  }
-
-  /**
-   * Get a specific resource by UID
-   */
-  async getResource(uid: string): Promise<PartnerConnectResource> {
-    return this.request<PartnerConnectResource>(`/resources/${uid}`);
+    return this.request<PartnerConnectResource[]>('/resources');
   }
 
   /**
@@ -389,7 +415,6 @@ export class PartnerConnectClientService {
       displayName: user.DisplayName,
       firstName: user.FirstName,
       lastName: user.LastName,
-      primaryEmail: user.PrimaryEmail,
       leadershipRoleCode: user.LeadershipRoleCode,
       city: user.City,
       state: user.State,

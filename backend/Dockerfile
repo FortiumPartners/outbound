@@ -19,7 +19,18 @@ COPY . .
 RUN npx prisma generate
 RUN npm run build
 
-# Production
+# Development target (docker-compose selects it with `target: dev`). It sits above
+# the production stage on purpose: Render builds the LAST stage, which must be the
+# compiled runner, or dist/ (and the digest cron's script) is missing.
+FROM base AS dev
+COPY package*.json ./
+RUN npm install
+COPY . .
+RUN npx prisma generate
+EXPOSE 8000
+CMD ["npm", "run", "dev"]
+
+# Production (last stage: what Render builds)
 FROM base AS runner
 ENV NODE_ENV=production
 
@@ -34,13 +45,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD node -e "require('http').get('http://localhost:8000/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
 
+USER node
 CMD ["npm", "start"]
-
-# Development target
-FROM base AS dev
-COPY package*.json ./
-RUN npm install
-COPY . .
-RUN npx prisma generate
-EXPOSE 8000
-CMD ["npm", "run", "dev"]
