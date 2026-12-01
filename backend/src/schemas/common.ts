@@ -16,7 +16,7 @@ export const errorResponseSchema = z.object({
 
 // Common ID schema
 export const idParamSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
 });
 
 // Pagination schema

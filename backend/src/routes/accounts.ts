@@ -1,6 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '../lib/prisma.js';
-import { idParamSchema, paginationSchema } from '../schemas/common.js';
+import { errorResponseSchema, idParamSchema, paginationSchema } from '../schemas/common.js';
 import {
   createAccountSchema,
   updateAccountSchema,
@@ -55,6 +55,7 @@ export const accountRoutes: FastifyPluginAsync = async (fastify) => {
       params: idParamSchema,
       response: {
         200: accountResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
@@ -100,6 +101,7 @@ export const accountRoutes: FastifyPluginAsync = async (fastify) => {
       body: updateAccountSchema,
       response: {
         200: accountResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {

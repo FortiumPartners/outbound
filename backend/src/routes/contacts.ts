@@ -1,6 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '../lib/prisma.js';
-import { idParamSchema, paginationSchema } from '../schemas/common.js';
+import { errorResponseSchema, idParamSchema, paginationSchema } from '../schemas/common.js';
 import {
   createContactSchema,
   updateContactSchema,
@@ -15,7 +15,7 @@ export const contactRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/', {
     schema: {
       querystring: paginationSchema.extend({
-        accountId: z.string().uuid().optional(),
+        accountId: z.guid().optional(),
       }),
       response: {
         200: z.object({
@@ -62,6 +62,7 @@ export const contactRoutes: FastifyPluginAsync = async (fastify) => {
       params: idParamSchema,
       response: {
         200: contactResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
@@ -111,6 +112,7 @@ export const contactRoutes: FastifyPluginAsync = async (fastify) => {
       body: updateContactSchema,
       response: {
         200: contactResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
@@ -160,6 +162,7 @@ export const contactRoutes: FastifyPluginAsync = async (fastify) => {
       }),
       response: {
         200: contactResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {

@@ -1,6 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '../lib/prisma.js';
-import { idParamSchema, paginationSchema } from '../schemas/common.js';
+import { errorResponseSchema, idParamSchema, paginationSchema } from '../schemas/common.js';
 import {
   createHypothesisSchema,
   updateHypothesisSchema,
@@ -53,9 +53,9 @@ export const hypothesesRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/', {
     schema: {
       querystring: paginationSchema.extend({
-        accountId: z.string().uuid().optional(),
-        contactId: z.string().uuid().optional(),
-        signalId: z.string().uuid().optional(),
+        accountId: z.guid().optional(),
+        contactId: z.guid().optional(),
+        signalId: z.guid().optional(),
         status: z.string().optional(),
         complianceRisk: z.string().optional(),
       }),
@@ -148,6 +148,7 @@ export const hypothesesRoutes: FastifyPluginAsync = async (fastify) => {
       params: idParamSchema,
       response: {
         200: hypothesisResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
@@ -185,6 +186,7 @@ export const hypothesesRoutes: FastifyPluginAsync = async (fastify) => {
       body: updateHypothesisSchema,
       response: {
         200: hypothesisResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
@@ -209,6 +211,7 @@ export const hypothesesRoutes: FastifyPluginAsync = async (fastify) => {
       params: idParamSchema,
       response: {
         200: hypothesisResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
@@ -233,6 +236,7 @@ export const hypothesesRoutes: FastifyPluginAsync = async (fastify) => {
       body: approveHypothesisSchema,
       response: {
         200: hypothesisResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
@@ -262,6 +266,7 @@ export const hypothesesRoutes: FastifyPluginAsync = async (fastify) => {
       body: rejectHypothesisSchema,
       response: {
         200: hypothesisResponseSchema,
+        404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {

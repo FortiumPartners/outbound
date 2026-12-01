@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import { corsOptions } from './lib/cors-options.js';
 import cookie from '@fastify/cookie';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
@@ -10,6 +11,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { config } from './lib/config.js';
 import authPlugin, { authenticate } from './plugins/auth.js';
+import securityHeadersPlugin, { transformDocsCsp } from './plugins/security-headers.js';
 import { healthRoutes } from './routes/health.js';
 import { authRoutes } from './routes/auth.js';
 import { accountRoutes } from './routes/accounts.js';
@@ -32,11 +34,11 @@ fastify.setValidatorCompiler(validatorCompiler);
 fastify.setSerializerCompiler(serializerCompiler);
 
 async function main() {
+  // Security headers (HSTS, X-Frame-Options, nosniff, CSP)
+  await fastify.register(securityHeadersPlugin);
+
   // CORS - allow credentials for cookies
-  await fastify.register(cors, {
-    origin: true,
-    credentials: true,
-  });
+  await fastify.register(cors, corsOptions);
 
   // Cookie support for session tokens
   await fastify.register(cookie, {
@@ -79,6 +81,8 @@ async function main() {
 
   await fastify.register(swaggerUi, {
     routePrefix: '/docs',
+    staticCSP: true,
+    transformStaticCSP: transformDocsCsp,
   });
 
   // Public routes (no auth required)

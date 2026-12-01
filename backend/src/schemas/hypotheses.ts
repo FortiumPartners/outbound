@@ -9,18 +9,20 @@ export const channelEnum = z.enum(['email', 'linkedin', 'phone', 'in_person', 'o
 // Extended generation method to include strategic analysis
 export const extendedGenerationMethodEnum = z.enum(['manual', 'ai_generated', 'rule_based', 'strategic_analysis']);
 
-export const createHypothesisSchema = z.object({
-  signalId: z.string().uuid().optional(),
-  accountId: z.string().uuid().optional(),
-  contactId: z.string().uuid().optional(),
+// Base shape has no defaults: Zod 4 `.partial()` still applies `.default()` to
+// absent keys, which would reset fields on every PATCH.
+const hypothesisBaseSchema = z.object({
+  signalId: z.guid().optional(),
+  accountId: z.guid().optional(),
+  contactId: z.guid().optional(),
   title: z.string().min(1),
   summary: z.string().optional(),
   conversationOpener: z.string().optional(),
   noveltyTag: noveltyTagEnum.optional(),
-  complianceRisk: complianceRiskEnum.default('low'),
+  complianceRisk: complianceRiskEnum,
   recommendedMessenger: z.string().optional(),
   channel: channelEnum.optional(),
-  generationMethod: extendedGenerationMethodEnum.default('manual'),
+  generationMethod: extendedGenerationMethodEnum,
   generationModelId: z.string().optional(),
   generationPromptHash: z.string().optional(),
   score: z.number().min(0).max(100).optional(), // 0-100 for strategic recommendations
@@ -33,7 +35,12 @@ export const createHypothesisSchema = z.object({
   status: hypothesisStatusEnum.optional(),
 });
 
-export const updateHypothesisSchema = createHypothesisSchema.partial();
+export const createHypothesisSchema = hypothesisBaseSchema.extend({
+  complianceRisk: complianceRiskEnum.default('low'),
+  generationMethod: extendedGenerationMethodEnum.default('manual'),
+});
+
+export const updateHypothesisSchema = hypothesisBaseSchema.partial();
 
 export const approveHypothesisSchema = z.object({
   approvedBy: z.string().min(1),
@@ -44,7 +51,7 @@ export const rejectHypothesisSchema = z.object({
 });
 
 export const hypothesisResponseSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   signalId: z.string().nullable(),
   accountId: z.string().nullable(),
   contactId: z.string().nullable(),

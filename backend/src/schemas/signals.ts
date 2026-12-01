@@ -31,23 +31,30 @@ export const signalTypeEnum = z.enum([
 
 export const severityEnum = z.enum(['low', 'medium', 'high', 'critical']);
 
-export const createSignalSchema = z.object({
-  accountId: z.string().uuid().optional(),
-  contactId: z.string().uuid().optional(),
+// Base shape has no defaults: Zod 4 `.partial()` still applies `.default()` to
+// absent keys, which would reset fields on every PATCH.
+const signalBaseSchema = z.object({
+  accountId: z.guid().optional(),
+  contactId: z.guid().optional(),
   type: signalTypeEnum,
-  severity: severityEnum.default('medium'),
-  confidence: z.number().min(0).max(1).default(0.5),
+  severity: severityEnum,
+  confidence: z.number().min(0).max(1),
   source: z.string().min(1),
   sourceId: z.string().optional(),
   sourceUrl: z.string().url().optional(),
-  rawPayload: z.record(z.unknown()).optional(),
+  rawPayload: z.record(z.string(), z.unknown()).optional(),
   summary: z.string().optional(),
 });
 
-export const updateSignalSchema = createSignalSchema.partial();
+export const createSignalSchema = signalBaseSchema.extend({
+  severity: severityEnum.default('medium'),
+  confidence: z.number().min(0).max(1).default(0.5),
+});
+
+export const updateSignalSchema = signalBaseSchema.partial();
 
 export const signalResponseSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   accountId: z.string().nullable(),
   contactId: z.string().nullable(),
   type: z.string(),

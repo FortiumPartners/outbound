@@ -27,7 +27,7 @@ const envSchema = z.object({
   SCOUT_API_KEY: z.string().min(32).optional(),
 
   // Test auth
-  ENABLE_TEST_AUTH: z.string().transform(v => v === 'true').default('false'),
+  ENABLE_TEST_AUTH: z.string().default('false').transform(v => v === 'true'),
   TEST_AUTH_KEY: z.string().min(32).optional(),
 });
 
