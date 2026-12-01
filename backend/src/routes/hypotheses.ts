@@ -53,9 +53,9 @@ export const hypothesesRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/', {
     schema: {
       querystring: paginationSchema.extend({
-        accountId: z.string().uuid().optional(),
-        contactId: z.string().uuid().optional(),
-        signalId: z.string().uuid().optional(),
+        accountId: z.guid().optional(),
+        contactId: z.guid().optional(),
+        signalId: z.guid().optional(),
         status: z.string().optional(),
         complianceRisk: z.string().optional(),
       }),

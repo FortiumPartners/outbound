@@ -14,7 +14,7 @@ export const createAccountSchema = z.object({
 export const updateAccountSchema = createAccountSchema.partial();
 
 export const accountResponseSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   name: z.string(),
   domain: z.string().nullable(),
   linkedinUrl: z.string().nullable(),
@@ -30,7 +30,7 @@ export const accountResponseSchema = z.object({
 export const consentStatusEnum = z.enum(['unknown', 'opted_in', 'opted_out', 'do_not_contact']);
 
 export const createContactSchema = z.object({
-  accountId: z.string().uuid().optional(),
+  accountId: z.guid().optional(),
   firstName: z.string().optional(),
   lastName: z.string().optional(),
   email: z.string().email().optional(),
@@ -46,7 +46,7 @@ export const createContactSchema = z.object({
 export const updateContactSchema = createContactSchema.partial();
 
 export const contactResponseSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   accountId: z.string().nullable(),
   firstName: z.string().nullable(),
   lastName: z.string().nullable(),
@@ -67,17 +67,23 @@ export const contactResponseSchema = z.object({
 // Segment schemas
 export const segmentTypeEnum = z.enum(['pe', 'portfolio', 'existing_client', 'past_client', 'net_new', 'custom']);
 
-export const createSegmentSchema = z.object({
+// Base shape has no defaults: Zod 4 `.partial()` still applies `.default()` to
+// absent keys, which would reset fields on every PATCH.
+const segmentBaseSchema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
-  type: segmentTypeEnum.default('custom'),
+  type: segmentTypeEnum,
   rules: z.record(z.string(), z.unknown()).optional(),
 });
 
-export const updateSegmentSchema = createSegmentSchema.partial();
+export const createSegmentSchema = segmentBaseSchema.extend({
+  type: segmentTypeEnum.default('custom'),
+});
+
+export const updateSegmentSchema = segmentBaseSchema.partial();
 
 export const segmentResponseSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   name: z.string(),
   description: z.string().nullable(),
   type: z.string(),

@@ -19,7 +19,7 @@ const AUTH_TOKEN_COOKIE = 'auth_token';
 const testLoginSchema = z.object({
   email: z.string().email(),
   displayName: z.string().optional(),
-  fortiumUserId: z.string().uuid().optional(),
+  fortiumUserId: z.guid().optional(),
 });
 
 const ALLOWED_TEST_DOMAINS = [

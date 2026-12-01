@@ -19,8 +19,8 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/', {
     schema: {
       querystring: paginationSchema.extend({
-        accountId: z.string().uuid().optional(),
-        contactId: z.string().uuid().optional(),
+        accountId: z.guid().optional(),
+        contactId: z.guid().optional(),
         type: z.string().optional(),
         severity: z.string().optional(),
         status: signalStatusEnum.optional(),

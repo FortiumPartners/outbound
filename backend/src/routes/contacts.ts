@@ -15,7 +15,7 @@ export const contactRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/', {
     schema: {
       querystring: paginationSchema.extend({
-        accountId: z.string().uuid().optional(),
+        accountId: z.guid().optional(),
       }),
       response: {
         200: z.object({
