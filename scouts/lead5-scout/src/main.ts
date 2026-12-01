@@ -10,7 +10,7 @@ import { chromium, Browser, Page } from 'playwright';
 import { loadConfig, Config } from './config.js';
 import { OutboundClient, SignalPayload } from './outbound-client.js';
 import { checkCompanyMatch, UrlTracker } from './card-guard.js';
-import { extractCompanyFromTitle, isPlausibleCompany } from './company-parse.js';
+import { extractCompanyFromCard, isPlausibleCompany } from './company-parse.js';
 
 interface Opportunity {
   id: string;
@@ -233,28 +233,8 @@ function slugify(s: string): string {
 }
 
 function extractCompanyFromText(title: string, cardText: string): string {
-  // Title shapes ("at X", "with X", "X Seeks CTO", "X CIO Vacancy"): see company-parse.ts
-  const fromTitle = extractCompanyFromTitle(title);
-  if (fromTitle) return fromTitle;
-
-  // Pattern 2: "at CompanyName by Lead5" in card text
-  const cardAtMatch = cardText.match(/at\s+([A-Z][^,\n]+?)\s+by\s+Lead5/i);
-  if (cardAtMatch) return cardAtMatch[1].trim();
-
-  // Pattern 3: "Potential CTO Opportunity at CompanyName"
-  const potentialMatch = cardText.match(/Potential\s+\w+\s+Opportunity\s+at\s+([A-Z][^\n]+?)\s+by/i);
-  if (potentialMatch) return potentialMatch[1].trim();
-
-  // Pattern 6: Look for company name pattern in card text (Name followed by Metro)
-  const companyMetroMatch = cardText.match(/([A-Z][a-zA-Z\s&.',-]+?)\s+Metro:\s*[A-Za-z]/);
-  if (companyMetroMatch && companyMetroMatch[1].length > 3 && companyMetroMatch[1].length < 80) {
-    // Clean up - remove job titles that might have been captured
-    let company = companyMetroMatch[1].trim();
-    company = company.replace(/\s+(CIO|CTO|CFO|CEO|Chief|VP|Director|President|Open|Vacancy|Opportunity).*$/i, '').trim();
-    if (company.length > 3) return company;
-  }
-
-  return '';
+  // Title shapes, then card text; every result is plausibility-checked. See company-parse.ts.
+  return extractCompanyFromCard(title, cardText);
 }
 
 function extractMetroFromText(cardText: string): string {
