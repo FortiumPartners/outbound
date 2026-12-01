@@ -365,17 +365,13 @@ export class PartnerConnectClientService {
   // ============================================================================
 
   /**
-   * Get all active resources (partners)
+   * Get all resources (partners). PartnerConnect ignores an `active` parameter
+   * on /resources, so none is sent. For partners on an active engagement the
+   * API takes /resources?EngagementActive=true, which no caller here needs.
+   * (There is no GET /resources/{uid}; read a resource from this list.)
    */
   async getActiveResources(): Promise<PartnerConnectResource[]> {
-    return this.request<PartnerConnectResource[]>('/resources?active=true');
-  }
-
-  /**
-   * Get a specific resource by UID
-   */
-  async getResource(uid: string): Promise<PartnerConnectResource> {
-    return this.request<PartnerConnectResource>(`/resources/${uid}`);
+    return this.request<PartnerConnectResource[]>('/resources');
   }
 
   /**
