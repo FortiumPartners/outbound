@@ -51,6 +51,18 @@ assert.equal(err.category, 'partnerconnect: api_error (500)');
 err = await failWith((async () => { throw new TypeError('fetch failed secret-host'); }) as typeof fetch);
 assert.equal(err.category, 'partnerconnect: network_error');
 
+// 1c. A failed per-client /engagements fetch is not swallowed into an empty list
+globalThis.fetch = (async (url: string) => {
+  if (url === process.env.PC_AUTH_URL) return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }), { status: 200 });
+  if (url.endsWith('/clients')) return new Response(JSON.stringify([{ uid: 'c1', displayName: 'Acme Health', domain: 'acme.com' }]), { status: 200 });
+  return new Response('denied', { status: 403 });
+}) as typeof fetch;
+await assert.rejects(
+  new PartnerConnectClientService().findPastWorkByIndustry(['health']),
+  (e: { category?: string }) => e.category === 'partnerconnect: auth_failed (403)',
+  'engagement failure must propagate',
+);
+
 // 2. Missing PC_AUTH_URL fails at construction
 for (const key of ['PC_AUTH_URL', 'PC_AUDIENCE', 'PC_API_BASE']) {
   const saved = process.env[key];

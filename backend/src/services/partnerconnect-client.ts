@@ -322,13 +322,10 @@ export class PartnerConnectClientService {
     const results: { client: PartnerConnectClient; engagements: PartnerConnectEngagement[] }[] = [];
 
     for (const client of matchingClients.slice(0, 10)) { // Limit to first 10
-      try {
-        const engagements = await this.getClientEngagements(client.uid);
-        results.push({ client, engagements });
-      } catch {
-        // Skip clients we can't get engagements for
-        results.push({ client, engagements: [] });
-      }
+      // A failed engagement fetch propagates (as PartnerConnectError) so the caller
+      // records it in sourceErrors instead of reporting PartnerConnect as healthy.
+      const engagements = await this.getClientEngagements(client.uid);
+      results.push({ client, engagements });
     }
 
     return results;
