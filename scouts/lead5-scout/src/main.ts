@@ -826,6 +826,7 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
 
   // 2. Click each card to navigate to detail page
   const urlTracker = new UrlTracker();
+  const resultsUrl = page.url();
   for (let i = 0; i < cardsToProcess.length; i++) {
     const card = cardsToProcess[i];
     console.log(`  [${i + 1}/${cardsToProcess.length}] Processing: ${card.title.slice(0, 50)}...`);
@@ -839,11 +840,10 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
         console.log(`    SKIP card ${card.index}: list order changed (expected "${card.title.slice(0, 40)}", found "${liveTitle.slice(0, 40)}")`);
         continue;
       }
-      const listUrl = page.url();
       await cardLocator.click({ timeout: 5000 });
 
       // Wait for navigation to finish: the URL must leave the list page
-      await page.waitForURL((u) => u.toString() !== listUrl, { timeout: 15000 });
+      await page.waitForURL((u) => u.toString() !== resultsUrl, { timeout: 15000 });
       await page.waitForTimeout(3000);
 
       // Capture URL
@@ -910,7 +910,12 @@ async function extractOpportunities(page: Page, maxResults: number): Promise<Enr
 
     } catch (error) {
       console.log(`    Failed: ${(error as Error).message}`);
-      // Continue to next card on error
+      // A failure after the click can leave the browser on a detail page; every later
+      // card lookup would then time out. Return to the results page before continuing.
+      if (page.url() !== resultsUrl) {
+        await page.goto(resultsUrl, { waitUntil: 'networkidle', timeout: 30000 });
+        await page.waitForSelector('.itemTitleBlack', { timeout: 15000 });
+      }
     }
   }
 
