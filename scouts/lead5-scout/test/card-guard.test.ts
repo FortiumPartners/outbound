@@ -53,6 +53,11 @@ const cases: Array<[string, () => void]> = [
   ['a parsed company that only contains the card name is not a match', () => {
     assert.deepEqual(checkCompanyMatch('Acme', 'Acme Health Systems'), { ok: false, reason: 'company-mismatch' });
     assert.deepEqual(checkCompanyMatch('Acme Health Systems', 'Acme'), { ok: false, reason: 'company-mismatch' });
+    // Production always passes page text, and that text contains the shorter name too
+    assert.deepEqual(
+      checkCompanyMatch('Acme', 'Acme Health Systems', 'Acme Health Systems is hiring a CIO'),
+      { ok: false, reason: 'company-mismatch' },
+    );
   }],
 ];
 
