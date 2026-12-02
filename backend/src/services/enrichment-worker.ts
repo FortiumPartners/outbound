@@ -42,14 +42,20 @@ export async function enrichSignal(signalId: string): Promise<void> {
 
     const recommendationJson = await buildRecommendationJson(signal);
 
-    await prisma.signal.update({
-      where: { id: signalId },
+    // Conditional on the signal still being pending: a re-enrich (POST /:id/enrich), a push or an
+    // archive that finished while this ran wins, and is never reset to ready or overwritten.
+    const { count } = await prisma.signal.updateMany({
+      where: { id: signalId, status: 'pending' },
       data: {
         status: 'ready',
         recommendation: recommendationJson,
       },
     });
 
+    if (count === 0) {
+      console.log(`[enrichment-worker] Signal ${signalId} changed during enrichment; result discarded`);
+      return;
+    }
     console.log(`[enrichment-worker] Signal ${signalId} enriched successfully`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

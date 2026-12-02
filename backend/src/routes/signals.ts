@@ -366,6 +366,13 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
         statusCode: 409,
       });
     }
+    if (outcome.result === 'degraded') {
+      return reply.status(502).send({
+        error: 'Bad Gateway',
+        message: `Enrichment came back incomplete (${outcome.sourceErrors.join('; ')}); the existing complete recommendation was kept`,
+        statusCode: 502,
+      });
+    }
     if (outcome.result === 'failed') {
       request.log.error({ signalId: id, error: outcome.error }, 'Re-enrichment failed');
       return reply.status(502).send({

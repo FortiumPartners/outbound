@@ -11,7 +11,13 @@
  * instead of overwriting it. A failed enrichment changes nothing.
  * Dependencies are passed in so this can be tested without a database.
  */
-export type ReenrichSignal = { id: string; status: string; updatedAt: Date };
+export type ReenrichSignal = { id: string; status: string; updatedAt: Date; recommendation?: unknown };
+
+/** The recommendation engine records a failed source in `sourceErrors` instead of throwing. */
+export function sourceErrorsOf(recommendation: unknown): string[] {
+  const errors = (recommendation as { sourceErrors?: unknown } | null | undefined)?.sourceErrors;
+  return Array.isArray(errors) ? errors.filter((e): e is string => typeof e === 'string') : [];
+}
 
 export type ReenrichDb<S extends ReenrichSignal, R> = {
   signal: {
@@ -27,6 +33,7 @@ export type ReenrichOutcome =
   | { result: 'not_found' }
   | { result: 'not_allowed'; status: string }
   | { result: 'failed'; error: string }
+  | { result: 'degraded'; sourceErrors: string[] }
   | { result: 'conflict' }
   | { result: 'ok' };
 
@@ -46,6 +53,12 @@ export async function reenrichSignal<S extends ReenrichSignal, R>(
     recommendation = await build(signal);
   } catch (error) {
     return { result: 'failed', error: error instanceof Error ? error.message : String(error) };
+  }
+
+  // Never replace a complete recommendation with one missing a source (PartnerConnect down again).
+  const newErrors = sourceErrorsOf(recommendation);
+  if (newErrors.length > 0 && sourceErrorsOf(signal.recommendation).length === 0 && signal.recommendation != null) {
+    return { result: 'degraded', sourceErrors: newErrors };
   }
 
   const { count } = await db.signal.updateMany({

@@ -64,6 +64,24 @@ const t0 = new Date('2026-12-01T19:14:00Z');
   assert.equal(db.writes(), 1);
 }
 
+// The engine reports a failed source in sourceErrors rather than throwing. A degraded result never
+// replaces a complete recommendation...
+{
+  const good = { sourceErrors: [], partners: ['p'] };
+  const db = fakeDb([{ id: 'g', status: 'ready', updatedAt: t0, recommendation: good }]);
+  const out = await reenrichSignal('g', db, async () => ({ sourceErrors: ['partnerconnect: unavailable (503)'] }));
+  assert.deepEqual(out, { result: 'degraded', sourceErrors: ['partnerconnect: unavailable (503)'] });
+  assert.equal(db.byId.get('g')!.recommendation, good);
+  assert.equal(db.writes(), 0);
+}
+// ...but does replace one that was already degraded (the 2026-12-01 signals), and a complete result
+// clears the errors.
+{
+  const db = fakeDb([{ id: 'h', status: 'ready', updatedAt: t0, recommendation: { sourceErrors: ['partnerconnect: auth_failed (403)'] } }]);
+  assert.deepEqual(await reenrichSignal('h', db, async () => ({ sourceErrors: [] })), { result: 'ok' });
+  assert.deepEqual(db.byId.get('h')!.recommendation, { sourceErrors: [] });
+}
+
 // Pushed and archived signals are refused without enriching.
 for (const status of ['pushed', 'archived']) {
   const db = fakeDb([{ id: 'e', status, updatedAt: t0 }]);
