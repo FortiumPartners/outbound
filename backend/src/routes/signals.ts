@@ -12,6 +12,7 @@ import {
 } from '../schemas/signals.js';
 import { pushSignalToHubSpot } from '../services/hubspot-push.js';
 import { enrichSignal } from '../services/enrichment-worker.js';
+import { reenrichSignal } from '../services/reenrich.js';
 import { buildSignalDigest } from '../services/signal-digest.js';
 import { z } from 'zod';
 
@@ -331,6 +332,50 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
         statusCode: 500,
       });
     }
+  });
+
+  // Re-run enrichment for a ready or pending signal (#40). Synchronous, so the caller sees the result.
+  fastify.post('/:id/enrich', {
+    schema: {
+      params: idParamSchema,
+      response: {
+        200: signalResponseSchema,
+        404: errorResponseSchema,
+        409: errorResponseSchema,
+        502: errorResponseSchema,
+      },
+    },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const outcome = await reenrichSignal(id, prisma, enrichSignal);
+
+    if (outcome.result === 'not_found') {
+      return reply.status(404).send({ error: 'Not Found', message: 'Signal not found', statusCode: 404 });
+    }
+    if (outcome.result === 'not_allowed') {
+      return reply.status(409).send({
+        error: 'Conflict',
+        message: `Signal is ${outcome.status}; only ready or pending signals can be re-enriched`,
+        statusCode: 409,
+      });
+    }
+    if (outcome.result === 'failed') {
+      return reply.status(502).send({
+        error: 'Bad Gateway',
+        message: 'Enrichment failed; the signal is left pending (see the API log)',
+        statusCode: 502,
+      });
+    }
+
+    const signal = await prisma.signal.findUniqueOrThrow({ where: { id } });
+    return {
+      ...signal,
+      processedAt: signal.processedAt?.toISOString() ?? null,
+      pushedAt: signal.pushedAt?.toISOString() ?? null,
+      archivedAt: signal.archivedAt?.toISOString() ?? null,
+      createdAt: signal.createdAt.toISOString(),
+      updatedAt: signal.updatedAt.toISOString(),
+    };
   });
 
   // Archive signal
