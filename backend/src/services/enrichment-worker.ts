@@ -17,6 +17,14 @@ import type { Prisma } from '@prisma/client';
  * Errors are logged but not thrown - the signal remains in 'pending' status
  * for manual retry if enrichment fails.
  */
+/** Generate a signal's recommendation as plain JSON (the engine's Dates serialised). Throws on failure. */
+export async function buildRecommendationJson(
+  signal: Parameters<typeof buildOpportunityContext>[0],
+): Promise<Prisma.InputJsonValue> {
+  const recommendation = await getRecommendationEngine().generateRecommendation(buildOpportunityContext(signal));
+  return JSON.parse(JSON.stringify(recommendation)) as Prisma.InputJsonValue;
+}
+
 export async function enrichSignal(signalId: string): Promise<void> {
   try {
     const signal = await prisma.signal.findUnique({ where: { id: signalId } });
@@ -32,24 +40,22 @@ export async function enrichSignal(signalId: string): Promise<void> {
 
     console.log(`[enrichment-worker] Starting enrichment for signal ${signalId}...`);
 
-    const engine = getRecommendationEngine();
-    const context = buildOpportunityContext(signal);
-    const recommendation = await engine.generateRecommendation(context);
+    const recommendationJson = await buildRecommendationJson(signal);
 
-    // Convert recommendation to a plain JSON-serializable object
-    // The StrategicRecommendation has Date objects that need serialization
-    const recommendationJson = JSON.parse(
-      JSON.stringify(recommendation)
-    ) as Prisma.InputJsonValue;
-
-    await prisma.signal.update({
-      where: { id: signalId },
+    // Conditional on the signal still being pending: a re-enrich (POST /:id/enrich), a push or an
+    // archive that finished while this ran wins, and is never reset to ready or overwritten.
+    const { count } = await prisma.signal.updateMany({
+      where: { id: signalId, status: 'pending' },
       data: {
         status: 'ready',
         recommendation: recommendationJson,
       },
     });
 
+    if (count === 0) {
+      console.log(`[enrichment-worker] Signal ${signalId} changed during enrichment; result discarded`);
+      return;
+    }
     console.log(`[enrichment-worker] Signal ${signalId} enriched successfully`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

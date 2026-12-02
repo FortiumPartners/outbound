@@ -95,7 +95,14 @@ interface Signal {
   archivedAt: string | null;
   archiveReason: string | null;
   createdAt: string;
+  updatedAt: string;
 }
+
+// Matches the backend's PUSH_CLAIM_TTL_MS: an older `pushing` claim belongs to a push that died
+// mid-flight, and the backend lets it be claimed again.
+const PUSH_CLAIM_TTL_MS = 10 * 60 * 1000;
+const isLivePushClaim = (s: Signal) =>
+  s.status === 'pushing' && Date.now() - new Date(s.updatedAt).getTime() < PUSH_CLAIM_TTL_MS;
 
 // Push result type from API
 interface PushResult {
@@ -122,6 +129,7 @@ const archiveReasons = [
 const statusColors: Record<string, string> = {
   pending: 'bg-yellow-500',
   ready: 'bg-blue-500',
+  pushing: 'bg-green-300',
   pushed: 'bg-green-500',
   push_failed: 'bg-red-500',
   archived: 'bg-gray-400',
@@ -130,6 +138,7 @@ const statusColors: Record<string, string> = {
 const statusLabels: Record<string, string> = {
   pending: 'Pending',
   ready: 'Ready',
+  pushing: 'Pushing',
   pushed: 'Pushed',
   push_failed: 'Failed',
   archived: 'Archived',
@@ -868,7 +877,7 @@ function SignalCard({ signal, isExpanded, onToggle, onPush, onArchive, isPushPen
             <button
               onClick={onPush}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium hover:bg-primary/90 disabled:opacity-50"
-              disabled={signal.status === 'pushed' || signal.status === 'archived' || isPushPending}
+              disabled={signal.status === 'pushed' || isLivePushClaim(signal) || signal.status === 'archived' || isPushPending}
             >
               {isPushPending ? 'Pushing...' : 'Push to HubSpot'}
             </button>

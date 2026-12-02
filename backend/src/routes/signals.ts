@@ -11,7 +11,10 @@ import {
   UpdateSignal,
 } from '../schemas/signals.js';
 import { pushSignalToHubSpot } from '../services/hubspot-push.js';
-import { enrichSignal } from '../services/enrichment-worker.js';
+import { enrichSignal, buildRecommendationJson } from '../services/enrichment-worker.js';
+import { reenrichSignal, claimForPush } from '../services/reenrich.js';
+
+const PUSH_CLAIM_TTL_MS = 10 * 60 * 1000;
 import { buildSignalDigest } from '../services/signal-digest.js';
 import { z } from 'zod';
 
@@ -271,6 +274,7 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
         }),
         400: z.object({ error: z.string(), message: z.string(), statusCode: z.number() }),
         404: z.object({ error: z.string(), message: z.string(), statusCode: z.number() }),
+        409: errorResponseSchema,
         500: z.object({ error: z.string(), message: z.string(), statusCode: z.number() }),
       },
     },
@@ -288,6 +292,17 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
 
     if (signal.status === 'archived') {
       return reply.status(400).send({ error: 'Bad Request', message: 'Cannot push archived signal', statusCode: 400 });
+    }
+
+    // A claim older than PUSH_CLAIM_TTL_MS is from a push that died mid-flight (process restart);
+    // it can be claimed again, conditionally, so a signal is never stuck in pushing.
+    if (signal.status === 'pushing' && Date.now() - signal.updatedAt.getTime() < PUSH_CLAIM_TTL_MS) {
+      return reply.status(409).send({ error: 'Conflict', message: 'Signal is already being pushed', statusCode: 409 });
+    }
+
+    // Claim before any HubSpot call, so a re-enrich or second push cannot interleave (#40).
+    if (!(await claimForPush(prisma, signal))) {
+      return reply.status(409).send({ error: 'Conflict', message: 'Signal changed before the push started; retry', statusCode: 409 });
     }
 
     try {
@@ -331,6 +346,65 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
         statusCode: 500,
       });
     }
+  });
+
+  // Re-run enrichment for a ready or pending signal (#40). Synchronous, so the caller sees the result.
+  fastify.post('/:id/enrich', {
+    schema: {
+      params: idParamSchema,
+      response: {
+        200: signalResponseSchema,
+        404: errorResponseSchema,
+        409: errorResponseSchema,
+        502: errorResponseSchema,
+      },
+    },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const outcome = await reenrichSignal(id, prisma, buildRecommendationJson);
+
+    if (outcome.result === 'not_found') {
+      return reply.status(404).send({ error: 'Not Found', message: 'Signal not found', statusCode: 404 });
+    }
+    if (outcome.result === 'not_allowed') {
+      return reply.status(409).send({
+        error: 'Conflict',
+        message: `Signal is ${outcome.status}; only ready or pending signals can be re-enriched`,
+        statusCode: 409,
+      });
+    }
+    if (outcome.result === 'conflict') {
+      return reply.status(409).send({
+        error: 'Conflict',
+        message: 'Signal changed while it was being re-enriched; nothing was written',
+        statusCode: 409,
+      });
+    }
+    if (outcome.result === 'degraded') {
+      return reply.status(502).send({
+        error: 'Bad Gateway',
+        message: `Enrichment came back incomplete (${outcome.sourceErrors.join('; ')}); the existing complete recommendation was kept`,
+        statusCode: 502,
+      });
+    }
+    if (outcome.result === 'failed') {
+      request.log.error({ signalId: id, error: outcome.error }, 'Re-enrichment failed');
+      return reply.status(502).send({
+        error: 'Bad Gateway',
+        message: 'Enrichment failed; the signal is unchanged',
+        statusCode: 502,
+      });
+    }
+
+    const signal = await prisma.signal.findUniqueOrThrow({ where: { id } });
+    return {
+      ...signal,
+      processedAt: signal.processedAt?.toISOString() ?? null,
+      pushedAt: signal.pushedAt?.toISOString() ?? null,
+      archivedAt: signal.archivedAt?.toISOString() ?? null,
+      createdAt: signal.createdAt.toISOString(),
+      updatedAt: signal.updatedAt.toISOString(),
+    };
   });
 
   // Archive signal
