@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const signalStatusEnum = z.enum(['pending', 'ready', 'pushed', 'push_failed', 'archived']);
+export const signalStatusEnum = z.enum(['pending', 'ready', 'pushing', 'pushed', 'push_failed', 'archived']);
 export type SignalStatus = z.infer<typeof signalStatusEnum>;
 
 export const archiveReasonEnum = z.enum([

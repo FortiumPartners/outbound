@@ -12,7 +12,9 @@ import {
 } from '../schemas/signals.js';
 import { pushSignalToHubSpot } from '../services/hubspot-push.js';
 import { enrichSignal, buildRecommendationJson } from '../services/enrichment-worker.js';
-import { reenrichSignal } from '../services/reenrich.js';
+import { reenrichSignal, claimForPush } from '../services/reenrich.js';
+
+const PUSH_CLAIM_TTL_MS = 10 * 60 * 1000;
 import { buildSignalDigest } from '../services/signal-digest.js';
 import { z } from 'zod';
 
@@ -272,6 +274,7 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
         }),
         400: z.object({ error: z.string(), message: z.string(), statusCode: z.number() }),
         404: z.object({ error: z.string(), message: z.string(), statusCode: z.number() }),
+        409: errorResponseSchema,
         500: z.object({ error: z.string(), message: z.string(), statusCode: z.number() }),
       },
     },
@@ -289,6 +292,17 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
 
     if (signal.status === 'archived') {
       return reply.status(400).send({ error: 'Bad Request', message: 'Cannot push archived signal', statusCode: 400 });
+    }
+
+    // A claim older than PUSH_CLAIM_TTL_MS is from a push that died mid-flight (process restart);
+    // it can be claimed again, conditionally, so a signal is never stuck in pushing.
+    if (signal.status === 'pushing' && Date.now() - signal.updatedAt.getTime() < PUSH_CLAIM_TTL_MS) {
+      return reply.status(409).send({ error: 'Conflict', message: 'Signal is already being pushed', statusCode: 409 });
+    }
+
+    // Claim before any HubSpot call, so a re-enrich or second push cannot interleave (#40).
+    if (!(await claimForPush(prisma, signal))) {
+      return reply.status(409).send({ error: 'Conflict', message: 'Signal changed before the push started; retry', statusCode: 409 });
     }
 
     try {

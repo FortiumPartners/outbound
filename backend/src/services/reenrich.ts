@@ -39,6 +39,23 @@ export type ReenrichOutcome =
 
 export const REENRICHABLE = new Set(['ready', 'pending']);
 
+/**
+ * Claim a signal for a HubSpot push by moving it to `pushing`, conditional on the row being as
+ * it was read. A push builds its deal from the recommendation it read, so the claim has to land
+ * before that external work: a re-enrich then sees `pushing` and its conditional write fails, and
+ * a second push (double click) fails the claim. Returns false if the row changed.
+ */
+export async function claimForPush(
+  db: { signal: { updateMany(args: { where: { id: string; status: string; updatedAt: Date }; data: { status: 'pushing' } }): Promise<{ count: number }> } },
+  signal: ReenrichSignal,
+): Promise<boolean> {
+  const { count } = await db.signal.updateMany({
+    where: { id: signal.id, status: signal.status, updatedAt: signal.updatedAt },
+    data: { status: 'pushing' },
+  });
+  return count === 1;
+}
+
 export async function reenrichSignal<S extends ReenrichSignal, R>(
   id: string,
   db: ReenrichDb<S, R>,

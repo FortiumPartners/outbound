@@ -1,6 +1,6 @@
 // Run: npm --prefix backend test
 import assert from 'node:assert/strict';
-const { reenrichSignal } = await import(process.argv[2] ?? '../src/services/reenrich.ts');
+const { reenrichSignal, claimForPush } = await import(process.argv[2] ?? '../src/services/reenrich.ts');
 
 type Row = { id: string; status: string; updatedAt: Date; recommendation?: unknown };
 // A fake that honours updateMany's conditional where, as Postgres does.
@@ -80,6 +80,32 @@ const t0 = new Date('2026-12-01T19:14:00Z');
   const db = fakeDb([{ id: 'h', status: 'ready', updatedAt: t0, recommendation: { sourceErrors: ['partnerconnect: auth_failed (403)'] } }]);
   assert.deepEqual(await reenrichSignal('h', db, async () => ({ sourceErrors: [] })), { result: 'ok' });
   assert.deepEqual(db.byId.get('h')!.recommendation, { sourceErrors: [] });
+}
+
+// A push that has claimed the signal (status pushing) but not finished its HubSpot calls:
+// a re-enrich that started before the claim cannot write underneath it.
+{
+  const db = fakeDb([{ id: 'p', status: 'ready', updatedAt: t0, recommendation: 'old' }]);
+  const out = await reenrichSignal('p', db, async () => {
+    const snapshot = { ...db.byId.get('p')! };
+    assert.equal(await claimForPush(db, snapshot), true);
+    return 'new';
+  });
+  assert.deepEqual(out, { result: 'conflict' });
+  assert.equal(db.byId.get('p')!.status, 'pushing');
+  assert.equal(db.byId.get('p')!.recommendation, 'old');
+}
+// A push claim fails if the signal changed since it was read (re-enrich landed, or a double click).
+{
+  const db = fakeDb([{ id: 'q', status: 'ready', updatedAt: t0 }]);
+  const stale = { ...db.byId.get('q')! };
+  assert.equal(await claimForPush(db, { ...stale }), true);
+  assert.equal(await claimForPush(db, stale), false);
+}
+// A re-enrich refuses a signal a push has already claimed.
+{
+  const db = fakeDb([{ id: 'r', status: 'pushing', updatedAt: t0 }]);
+  assert.deepEqual(await reenrichSignal('r', db, async () => 'x'), { result: 'not_allowed', status: 'pushing' });
 }
 
 // Pushed and archived signals are refused without enriching.
