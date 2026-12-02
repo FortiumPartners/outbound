@@ -11,7 +11,7 @@ import {
   UpdateSignal,
 } from '../schemas/signals.js';
 import { pushSignalToHubSpot } from '../services/hubspot-push.js';
-import { enrichSignal } from '../services/enrichment-worker.js';
+import { enrichSignal, buildRecommendationJson } from '../services/enrichment-worker.js';
 import { reenrichSignal } from '../services/reenrich.js';
 import { buildSignalDigest } from '../services/signal-digest.js';
 import { z } from 'zod';
@@ -347,7 +347,7 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
     },
   }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const outcome = await reenrichSignal(id, prisma, enrichSignal);
+    const outcome = await reenrichSignal(id, prisma, buildRecommendationJson);
 
     if (outcome.result === 'not_found') {
       return reply.status(404).send({ error: 'Not Found', message: 'Signal not found', statusCode: 404 });
@@ -359,10 +359,18 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
         statusCode: 409,
       });
     }
+    if (outcome.result === 'conflict') {
+      return reply.status(409).send({
+        error: 'Conflict',
+        message: 'Signal changed while it was being re-enriched; nothing was written',
+        statusCode: 409,
+      });
+    }
     if (outcome.result === 'failed') {
+      request.log.error({ signalId: id, error: outcome.error }, 'Re-enrichment failed');
       return reply.status(502).send({
         error: 'Bad Gateway',
-        message: 'Enrichment failed; the signal is left pending (see the API log)',
+        message: 'Enrichment failed; the signal is unchanged',
         statusCode: 502,
       });
     }

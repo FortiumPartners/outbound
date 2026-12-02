@@ -2,53 +2,77 @@
 import assert from 'node:assert/strict';
 const { reenrichSignal } = await import(process.argv[2] ?? '../src/services/reenrich.ts');
 
-type Row = { id: string; status: string };
+type Row = { id: string; status: string; updatedAt: Date; recommendation?: unknown };
+// A fake that honours updateMany's conditional where, as Postgres does.
 function fakeDb(rows: Row[]) {
   const byId = new Map(rows.map((r) => [r.id, { ...r }]));
-  const updates: Array<{ id: string; status: string }> = [];
+  let writes = 0;
   return {
-    updates,
     byId,
+    writes: () => writes,
     signal: {
       findUnique: async ({ where }: { where: { id: string } }) => (byId.has(where.id) ? { ...byId.get(where.id)! } : null),
-      update: async ({ where, data }: { where: { id: string }; data: { status: string } }) => {
-        updates.push({ id: where.id, status: data.status });
-        byId.get(where.id)!.status = data.status;
+      updateMany: async ({ where, data }: { where: Row; data: { status: string; recommendation: unknown } }) => {
+        const row = byId.get(where.id);
+        if (!row || row.status !== where.status || row.updatedAt.getTime() !== where.updatedAt.getTime()) return { count: 0 };
+        Object.assign(row, data, { updatedAt: new Date(row.updatedAt.getTime() + 1) });
+        writes++;
+        return { count: 1 };
       },
     },
   };
 }
+const t0 = new Date('2026-12-01T19:14:00Z');
 
-// A ready signal is reset to pending, enriched, and reported ok when enrichment marks it ready.
+// ready -> new recommendation written, status ready.
 {
-  const db = fakeDb([{ id: 'a', status: 'ready' }]);
-  const enriched: string[] = [];
-  const out = await reenrichSignal('a', db, async (id: string) => {
-    assert.equal(db.byId.get(id)!.status, 'pending', 'enrich must see the signal as pending');
-    enriched.push(id);
-    db.byId.get(id)!.status = 'ready';
+  const db = fakeDb([{ id: 'a', status: 'ready', updatedAt: t0, recommendation: 'old' }]);
+  assert.deepEqual(await reenrichSignal('a', db, async () => 'new'), { result: 'ok' });
+  assert.equal(db.byId.get('a')!.recommendation, 'new');
+  assert.equal(db.byId.get('a')!.status, 'ready');
+}
+
+// A failed enrichment changes nothing: the signal stays ready with its old recommendation.
+{
+  const db = fakeDb([{ id: 'b', status: 'ready', updatedAt: t0, recommendation: 'old' }]);
+  const out = await reenrichSignal('b', db, async () => { throw new Error('partnerconnect down'); });
+  assert.deepEqual(out, { result: 'failed', error: 'partnerconnect down' });
+  assert.equal(db.byId.get('b')!.status, 'ready');
+  assert.equal(db.byId.get('b')!.recommendation, 'old');
+  assert.equal(db.writes(), 0);
+}
+
+// A push that lands during enrichment wins: status stays pushed, result is conflict.
+{
+  const db = fakeDb([{ id: 'c', status: 'ready', updatedAt: t0 }]);
+  const out = await reenrichSignal('c', db, async () => {
+    Object.assign(db.byId.get('c')!, { status: 'pushed', updatedAt: new Date(t0.getTime() + 5) });
+    return 'new';
   });
-  assert.deepEqual(out, { result: 'ok' });
-  assert.deepEqual(enriched, ['a']);
+  assert.deepEqual(out, { result: 'conflict' });
+  assert.equal(db.byId.get('c')!.status, 'pushed');
 }
 
-// Enrichment that leaves the signal pending (it swallows its own errors) is reported as failed.
+// Two concurrent re-enrichments: exactly one write lands, the other reports conflict.
 {
-  const db = fakeDb([{ id: 'b', status: 'ready' }]);
-  assert.deepEqual(await reenrichSignal('b', db, async () => {}), { result: 'failed' });
+  const db = fakeDb([{ id: 'd', status: 'ready', updatedAt: t0 }]);
+  const results = await Promise.all([
+    reenrichSignal('d', db, async () => 'first'),
+    reenrichSignal('d', db, async () => 'second'),
+  ]);
+  assert.deepEqual(results.map((r: { result: string }) => r.result).sort(), ['conflict', 'ok']);
+  assert.equal(db.writes(), 1);
 }
 
-// Pushed and archived signals are refused untouched.
+// Pushed and archived signals are refused without enriching.
 for (const status of ['pushed', 'archived']) {
-  const db = fakeDb([{ id: 'c', status }]);
+  const db = fakeDb([{ id: 'e', status, updatedAt: t0 }]);
   let called = false;
-  const out = await reenrichSignal('c', db, async () => { called = true; });
-  assert.deepEqual(out, { result: 'not_allowed', status });
+  assert.deepEqual(await reenrichSignal('e', db, async () => { called = true; return 'x'; }), { result: 'not_allowed', status });
   assert.equal(called, false);
-  assert.equal(db.updates.length, 0);
 }
 
 // Unknown id.
-assert.deepEqual(await reenrichSignal('zzz', fakeDb([]), async () => {}), { result: 'not_found' });
+assert.deepEqual(await reenrichSignal('zzz', fakeDb([]), async () => 'x'), { result: 'not_found' });
 
 console.log('reenrich: all passed');
