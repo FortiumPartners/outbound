@@ -99,14 +99,16 @@ export function briefLine(summary: string): string {
   if (!/<\/?(h[1-6]|p|li|blockquote)\b/i.test(summary)) return summary.split('\n')[0];
   const text = summary
     .replace(/<\/(h[1-6]|p|li|blockquote)>|<br\s*\/?>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '\n\u0000')
     .replace(BRIEF_TAG, '')
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
   const parts = text.split('\n').map((l) => l.trim()).filter(Boolean);
   const engagement = parts.find((l) => l.startsWith('Engagement Type:'))?.replace('Engagement Type:', '').trim();
   const winAt = parts.indexOf('WHY WE CAN WIN');
-  const why = winAt >= 0 ? parts[winAt + 1] : undefined;
+  // A list item starts with \u0000; an empty WHY list must not borrow the next heading.
+  const why = winAt >= 0 && parts[winAt + 1]?.startsWith('\u0000') ? parts[winAt + 1].slice(1).trim() : undefined;
   const line = [engagement, why].filter(Boolean).join(' · ');
-  return line || parts.find((l) => !/OPPORTUNITY:/.test(l)) || '';
+  return line || parts.find((l) => !/OPPORTUNITY:/.test(l))?.replace('\u0000', '').trim() || '';
 }
 
 /** Slack requires & < > escaped in message text; they otherwise start mentions and links. */

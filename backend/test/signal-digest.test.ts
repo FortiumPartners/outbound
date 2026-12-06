@@ -50,5 +50,9 @@ const html = formatDigestMessage(await buildSignalDigest({ signal: { findMany: a
 const briefLine = html.split('\n').find((l) => l.startsWith('    '));
 assert.equal(briefLine, '    Likely Interim-to-Perm · Jane Doe placed a CIO at Kohlberg &amp; Co. portfolio', 'brief line is plain text');
 assert.doesNotMatch(html, /&lt;h2|&lt;p|&lt;\/|OPPORTUNITY:/, 'no markup or repeated heading');
+// An industry-match-only recommendation gets an empty WHY list; the next heading is not a reason.
+const emptyWhy = '<h2>CTO OPPORTUNITY: X</h2>\n<p><strong>Engagement Type:</strong> Likely Project-Based</p>\n<h3>WHY WE CAN WIN</h3>\n<ul>\n</ul>\n<h3>PE CONTACTS TO APPROACH</h3>\n<ol>\n<li>Someone</li>\n</ol>';
+const emptyMsg = formatDigestMessage(await buildSignalDigest({ signal: { findMany: async () => [mk('w', 'ready', { overallScore: 5, summary: emptyWhy, sourceErrors: [] }, 'X')] } } as never, new Date(now - 1000)));
+assert.equal(emptyMsg.split('\n').find((l) => l.startsWith('    ')), '    Likely Project-Based', 'empty WHY list adds no reason');
 
 console.log('check-digest: all assertions passed');
