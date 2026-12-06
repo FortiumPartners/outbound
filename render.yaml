@@ -1,5 +1,13 @@
 # Render Blueprint - Fortium Outbound
 # https://render.com/docs/blueprint-spec
+#
+# DOCUMENTATION ONLY. The live services were created by hand and are not linked to this
+# file as a Blueprint, so editing it changes nothing on Render. Apply each change through
+# the Render API or dashboard, then update this file to match. Live service ids:
+#   fortiumoutbound (API)   srv-d5c4srdactks73c66d20
+#   outbound-frontend       srv-d5el79mmcj7s73alugpg
+#   lead5-scout (cron)      crn-d5e16n3uibrs739873r0
+#   outbound-digest (cron)  crn-dcao7fgjo6nc73c39png  (dry run until SALES_WEBHOOK_URL/KEY are set)
 
 services:
   # Backend API
