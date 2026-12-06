@@ -88,6 +88,29 @@ export async function buildSignalDigest(prisma: PrismaClient, since: Date): Prom
   };
 }
 
+const BRIEF_TAG = /<\/?(h[1-6]|p|ul|ol|li|blockquote|strong|em|br|hr)\b[^>]*>/gi;
+
+/**
+ * One plain-text line from a recommendation summary. The engine writes an HTML brief whose
+ * heading repeats the company, so the line is its engagement type and first "why we can win"
+ * point. A plain-text summary keeps its first line.
+ */
+export function briefLine(summary: string): string {
+  if (!/<\/?(h[1-6]|p|li|blockquote)\b/i.test(summary)) return summary.split('\n')[0];
+  const text = summary
+    .replace(/<\/(h[1-6]|p|li|blockquote)>|<br\s*\/?>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '\n\u0000')
+    .replace(BRIEF_TAG, '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  const parts = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const engagement = parts.find((l) => l.startsWith('Engagement Type:'))?.replace('Engagement Type:', '').trim();
+  const winAt = parts.indexOf('WHY WE CAN WIN');
+  // A list item starts with \u0000; an empty WHY list must not borrow the next heading.
+  const why = winAt >= 0 && parts[winAt + 1]?.startsWith('\u0000') ? parts[winAt + 1].slice(1).trim() : undefined;
+  const line = [engagement, why].filter(Boolean).join(' · ');
+  return line || parts.find((l) => !/OPPORTUNITY:/.test(l))?.replace('\u0000', '').trim() || '';
+}
+
 /** Slack requires & < > escaped in message text; they otherwise start mentions and links. */
 export function escapeSlack(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -144,7 +167,8 @@ export function formatDigestMessage(d: SignalDigest): string {
       const url = safeLinkUrl(s.sourceUrl);
       const name = url ? `<${escapeSlack(url)}|${company}>` : company;
       lines.push(`${i + 1}. ${name}: ${escapeSlack(s.jobTitle)}${where} - ${score}${flags ? ` ${flags}` : ''}`);
-      if (s.summary) lines.push(`    ${escapeSlack(s.summary.split('\n')[0].slice(0, 200))}`);
+      const brief = s.summary ? briefLine(s.summary) : '';
+      if (brief) lines.push(`    ${escapeSlack(brief.slice(0, 200))}`);
     });
   }
 

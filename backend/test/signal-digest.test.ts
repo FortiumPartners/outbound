@@ -41,4 +41,18 @@ for (const badUrl of ['https://ok.example/x|<!here>', 'https://ok.example/x>', '
 const good = formatDigestMessage(await buildSignalDigest({ signal: { findMany: async () => [evil('g', 'https://ok.example/a?b=1&c=2')] } } as never, new Date(now - 1000)));
 assert.match(good, /<https:\/\/ok\.example\/a\?b=1&amp;c=2\|&lt;!channel&gt;/, 'good url still linked');
 
+// The recommendation summary is an HTML brief. The digest line shows its engagement type and first
+// "why we can win" point as plain text, never the markup or the heading that repeats the company.
+const brief = '<h2>CIO OPPORTUNITY: PRIORITY AMBULANCE</h2>\n<p><strong>Company:</strong> Health Care | PE-backed (Kohlberg &amp; Co.)</p>\n'
+  + '<p><strong>Engagement Type:</strong> Likely Interim-to-Perm</p>\n<h3>WHY WE CAN WIN</h3>\n<ul>\n<li><em>Jane Doe placed a CIO at Kohlberg &amp; Co. portfolio</em></li>\n'
+  + '<li>second</li>\n</ul>\n<h3>ROCK SOLID OFFER</h3>\n<blockquote>"We understand"</blockquote>';
+const html = formatDigestMessage(await buildSignalDigest({ signal: { findMany: async () => [mk('h', 'ready', { overallScore: 12, summary: brief, sourceErrors: [] }, 'Priority Ambulance')] } } as never, new Date(now - 1000)));
+const briefLine = html.split('\n').find((l) => l.startsWith('    '));
+assert.equal(briefLine, '    Likely Interim-to-Perm · Jane Doe placed a CIO at Kohlberg &amp; Co. portfolio', 'brief line is plain text');
+assert.doesNotMatch(html, /&lt;h2|&lt;p|&lt;\/|OPPORTUNITY:/, 'no markup or repeated heading');
+// An industry-match-only recommendation gets an empty WHY list; the next heading is not a reason.
+const emptyWhy = '<h2>CTO OPPORTUNITY: X</h2>\n<p><strong>Engagement Type:</strong> Likely Project-Based</p>\n<h3>WHY WE CAN WIN</h3>\n<ul>\n</ul>\n<h3>PE CONTACTS TO APPROACH</h3>\n<ol>\n<li>Someone</li>\n</ol>';
+const emptyMsg = formatDigestMessage(await buildSignalDigest({ signal: { findMany: async () => [mk('w', 'ready', { overallScore: 5, summary: emptyWhy, sourceErrors: [] }, 'X')] } } as never, new Date(now - 1000)));
+assert.equal(emptyMsg.split('\n').find((l) => l.startsWith('    ')), '    Likely Project-Based', 'empty WHY list adds no reason');
+
 console.log('check-digest: all assertions passed');
