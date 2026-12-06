@@ -46,3 +46,6 @@ prisma/migrations/*.sql.pending
 *.pem
 .cache/
 test-results/
+
+# Git worktrees for parallel sessions (repo-local convention, 2026-12-06)
+.worktrees/
