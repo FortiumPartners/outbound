@@ -24,7 +24,7 @@ Fortium Outbound is an "always-on" virtual BDR system with five core modules:
 ## Technology Stack
 
 ### Backend
-- **Runtime**: Node.js 20 (Alpine)
+- **Runtime**: Node.js 22 (Alpine)
 - **Framework**: Fastify with TypeScript
 - **Validation**: Zod schemas (contract-first)
 - **ORM**: Prisma with PostgreSQL
