@@ -101,6 +101,20 @@ function buildDealUrl(dealId: string): string {
 // Main Push Function
 // ============================================================================
 
+type PushableSignal = Pick<Signal, 'id' | 'rawPayload' | 'summary' | 'recommendation' | 'sourceUrl' | 'hubspotDealId'>;
+
+export interface PushOptions {
+  /** Persist the deal id as soon as HubSpot returns it, so a retry finds it. */
+  onDealCreated?: (dealId: string) => Promise<void>;
+}
+
+/** A push that failed after its deal existed carries the deal id, so the caller can record it. */
+export class PushError extends Error {
+  constructor(message: string, readonly dealId: string) {
+    super(message);
+  }
+}
+
 /**
  * Pushes a signal to HubSpot, creating all necessary CRM objects.
  *
@@ -112,13 +126,18 @@ function buildDealUrl(dealId: string): string {
  * 5. Deal associated with all companies and contacts
  * 6. Note on deal with recommendation summary
  *
- * All objects use find-or-create for idempotency.
+ * Companies and contacts use find-or-create. The deal is created once: a retry reuses
+ * signal.hubspotDealId while that deal still exists, and skips the note if the deal already has it (#47).
  *
  * @param signal - The Signal record from database
+ * @param options - onDealCreated persists a new deal id before anything else can fail
  * @returns PushResult with created object counts and IDs
- * @throws Error if signal is missing required data or HubSpot API fails
+ * @throws PushError (with dealId) if a step after the deal fails; Error otherwise
  */
-export async function pushSignalToHubSpot(signal: Signal): Promise<PushResult> {
+export async function pushSignalToHubSpot(
+  signal: PushableSignal,
+  options: PushOptions = {},
+): Promise<PushResult> {
   const client = getHubSpotClient();
   const payload = signal.rawPayload as SignalPayload | null;
 
@@ -205,34 +224,45 @@ export async function pushSignalToHubSpot(signal: Signal): Promise<PushResult> {
   const jobTitle = payload?.jobTitle || signal.summary || 'Opportunity';
   const dealName = `${companyName} - ${jobTitle}`;
 
-  const dealId = await client.createDeal(dealName, {
+  // A retry after a push that died past this point reuses the recorded deal (#47),
+  // unless someone deleted it in HubSpot since.
+  const reusedDealId = signal.hubspotDealId && (await client.dealExists(signal.hubspotDealId))
+    ? signal.hubspotDealId
+    : null;
+  const dealId = reusedDealId ?? await client.createDeal(dealName, {
     source_details: 'Lead5 Scout',
     dealstage: 'appointmentscheduled', // Default to first stage
   });
 
-  // -------------------------------------------------------------------------
-  // 6. Associate deal with all companies
-  // -------------------------------------------------------------------------
-  for (const companyId of companyIds) {
-    await client.associateDealToCompany(dealId, companyId);
-  }
+  try {
+    if (!reusedDealId) await options.onDealCreated?.(dealId);
 
-  // -------------------------------------------------------------------------
-  // 7. Associate deal with all contacts
-  // -------------------------------------------------------------------------
-  for (const contactId of contactIds) {
-    await client.associateDealToContact(dealId, contactId);
-  }
-
-  // -------------------------------------------------------------------------
-  // 8. Add recommendation note if available
-  // -------------------------------------------------------------------------
-  if (signal.recommendation) {
-    const rec = signal.recommendation as RecommendationData;
-    if (rec.summary) {
-      const noteContent = buildNoteContent(rec, signal);
-      await client.createDealNote(dealId, noteContent);
+    // -----------------------------------------------------------------------
+    // 6. Associate deal with all companies
+    // -----------------------------------------------------------------------
+    for (const companyId of companyIds) {
+      await client.associateDealToCompany(dealId, companyId);
     }
+
+    // -----------------------------------------------------------------------
+    // 7. Associate deal with all contacts
+    // -----------------------------------------------------------------------
+    for (const contactId of contactIds) {
+      await client.associateDealToContact(dealId, contactId);
+    }
+
+    // -----------------------------------------------------------------------
+    // 8. Add recommendation note if available, once per deal
+    // -----------------------------------------------------------------------
+    if (signal.recommendation) {
+      const rec = signal.recommendation as RecommendationData;
+      const marker = `Signal ID: ${signal.id}`;
+      if (rec.summary && !(reusedDealId && (await client.dealHasNoteContaining(dealId, marker)))) {
+        await client.createDealNote(dealId, buildNoteContent(rec, signal));
+      }
+    }
+  } catch (error) {
+    throw new PushError(error instanceof Error ? error.message : String(error), dealId);
   }
 
   return {
@@ -250,7 +280,7 @@ export async function pushSignalToHubSpot(signal: Signal): Promise<PushResult> {
 /**
  * Builds formatted note content from recommendation data.
  */
-function buildNoteContent(rec: RecommendationData, signal: Signal): string {
+function buildNoteContent(rec: RecommendationData, signal: PushableSignal): string {
   const payload = signal.rawPayload as SignalPayload | null;
   const lines: string[] = [];
 

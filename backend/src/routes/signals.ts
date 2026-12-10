@@ -10,7 +10,7 @@ import {
   CreateSignal,
   UpdateSignal,
 } from '../schemas/signals.js';
-import { pushSignalToHubSpot } from '../services/hubspot-push.js';
+import { pushSignalToHubSpot, PushError } from '../services/hubspot-push.js';
 import { enrichSignal, buildRecommendationJson } from '../services/enrichment-worker.js';
 import { reenrichSignal, claimForPush } from '../services/reenrich.js';
 
@@ -306,7 +306,11 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     try {
-      const result = await pushSignalToHubSpot(signal);
+      const result = await pushSignalToHubSpot(signal, {
+        onDealCreated: async (dealId) => {
+          await prisma.signal.update({ where: { id }, data: { hubspotDealId: dealId } });
+        },
+      });
 
       await prisma.signal.update({
         where: { id },
@@ -337,6 +341,8 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
         data: {
           status: 'push_failed',
           pushError: error instanceof Error ? error.message : 'Unknown error',
+          // The deal exists even though the push failed; record it so the retry reuses it (#47).
+          ...(error instanceof PushError ? { hubspotDealId: error.dealId } : {}),
         },
       });
 
