@@ -306,7 +306,11 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     try {
-      const result = await pushSignalToHubSpot(signal);
+      const result = await pushSignalToHubSpot(signal, {
+        onDealCreated: async (dealId) => {
+          await prisma.signal.update({ where: { id }, data: { hubspotDealId: dealId } });
+        },
+      });
 
       await prisma.signal.update({
         where: { id },

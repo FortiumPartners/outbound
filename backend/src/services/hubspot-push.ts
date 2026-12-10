@@ -118,7 +118,17 @@ function buildDealUrl(dealId: string): string {
  * @returns PushResult with created object counts and IDs
  * @throws Error if signal is missing required data or HubSpot API fails
  */
-export async function pushSignalToHubSpot(signal: Signal): Promise<PushResult> {
+type PushableSignal = Pick<Signal, 'id' | 'rawPayload' | 'summary' | 'recommendation' | 'sourceUrl' | 'hubspotDealId'>;
+
+export interface PushOptions {
+  /** Persist the deal id as soon as HubSpot returns it, so a retry finds it. */
+  onDealCreated?: (dealId: string) => Promise<void>;
+}
+
+export async function pushSignalToHubSpot(
+  signal: PushableSignal,
+  options: PushOptions = {},
+): Promise<PushResult> {
   const client = getHubSpotClient();
   const payload = signal.rawPayload as SignalPayload | null;
 
@@ -205,10 +215,15 @@ export async function pushSignalToHubSpot(signal: Signal): Promise<PushResult> {
   const jobTitle = payload?.jobTitle || signal.summary || 'Opportunity';
   const dealName = `${companyName} - ${jobTitle}`;
 
-  const dealId = await client.createDeal(dealName, {
-    source_details: 'Lead5 Scout',
-    dealstage: 'appointmentscheduled', // Default to first stage
-  });
+  // A retry after a push that died past this point reuses the recorded deal (#47).
+  let dealId = signal.hubspotDealId;
+  if (!dealId) {
+    dealId = await client.createDeal(dealName, {
+      source_details: 'Lead5 Scout',
+      dealstage: 'appointmentscheduled', // Default to first stage
+    });
+    await options.onDealCreated?.(dealId);
+  }
 
   // -------------------------------------------------------------------------
   // 6. Associate deal with all companies
@@ -250,7 +265,7 @@ export async function pushSignalToHubSpot(signal: Signal): Promise<PushResult> {
 /**
  * Builds formatted note content from recommendation data.
  */
-function buildNoteContent(rec: RecommendationData, signal: Signal): string {
+function buildNoteContent(rec: RecommendationData, signal: PushableSignal): string {
   const payload = signal.rawPayload as SignalPayload | null;
   const lines: string[] = [];
 
