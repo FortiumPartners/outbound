@@ -160,6 +160,19 @@ export class HubSpotClient {
   }
 
   /**
+   * Whether the deal still exists (false on 404: deleted or merged away). Other errors propagate.
+   */
+  async dealExists(dealId: string): Promise<boolean> {
+    try {
+      await this.request(`/crm/v3/objects/deals/${dealId}`);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('HubSpot API error 404')) return false;
+      throw error;
+    }
+  }
+
+  /**
    * Search for similar closed-won deals by practice area.
    * Returns deals with associated company information for framing qualifications.
    */
@@ -582,6 +595,27 @@ export class HubSpotClient {
     );
 
     return note;
+  }
+
+  /**
+   * Whether any note on the deal contains the marker text (used to keep a retried push from adding a second note).
+   */
+  async dealHasNoteContaining(dealId: string, marker: string): Promise<boolean> {
+    const assoc = await this.request<HubSpotAssociationsResponseV4>(
+      `/crm/v4/objects/deals/${dealId}/associations/notes?limit=500`
+    );
+    if (assoc.results.length === 0) return false;
+    const notes = await this.request<{ results: Array<{ properties: { hs_note_body?: string | null } }> }>(
+      '/crm/v3/objects/notes/batch/read',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          properties: ['hs_note_body'],
+          inputs: assoc.results.map(r => ({ id: String(r.toObjectId) })),
+        }),
+      }
+    );
+    return notes.results.some(n => (n.properties.hs_note_body ?? '').includes(marker));
   }
 
   // ============================================================================
