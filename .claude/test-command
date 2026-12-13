@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run the backend test suite. The review loop runs this in a fresh detached checkout,
+# so install dependencies first when they are missing.
+set -euo pipefail
+cd "$(dirname "$0")/../backend"
+[ -d node_modules ] || npm ci --silent --no-audit --no-fund
+npm test

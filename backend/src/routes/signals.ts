@@ -10,7 +10,7 @@ import {
   CreateSignal,
   UpdateSignal,
 } from '../schemas/signals.js';
-import { pushSignalToHubSpot, PushError } from '../services/hubspot-push.js';
+import { pushAndRecord } from '../services/hubspot-push.js';
 import { enrichSignal, buildRecommendationJson } from '../services/enrichment-worker.js';
 import { reenrichSignal, claimForPush } from '../services/reenrich.js';
 
@@ -305,53 +305,26 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(409).send({ error: 'Conflict', message: 'Signal changed before the push started; retry', statusCode: 409 });
     }
 
-    try {
-      const result = await pushSignalToHubSpot(signal, {
-        onDealCreated: async (dealId) => {
-          await prisma.signal.update({ where: { id }, data: { hubspotDealId: dealId } });
-        },
-      });
-
-      await prisma.signal.update({
-        where: { id },
-        data: {
-          status: 'pushed',
-          hubspotDealId: result.dealId,
-          hubspotCompanyIds: result.companyIds,
-          hubspotContactIds: result.contactIds,
-          pushedAt: new Date(),
-          pushError: null,
-        },
-      });
-
-      return {
-        success: true,
-        hubspot: {
-          dealId: result.dealId,
-          dealUrl: result.dealUrl,
-          companiesCreated: result.companiesCreated,
-          companyContactsCreated: result.companyContactsCreated,
-          peContactsCreated: result.peContactsCreated,
-        },
-      };
-    } catch (error) {
-      // Store error for retry capability
-      await prisma.signal.update({
-        where: { id },
-        data: {
-          status: 'push_failed',
-          pushError: error instanceof Error ? error.message : 'Unknown error',
-          // The deal exists even though the push failed; record it so the retry reuses it (#47).
-          ...(error instanceof PushError ? { hubspotDealId: error.dealId } : {}),
-        },
-      });
-
+    const outcome = await pushAndRecord(prisma, signal);
+    if (!outcome.ok) {
+      const { error } = outcome;
       return reply.status(500).send({
         error: 'Push Failed',
         message: error instanceof Error ? error.message : 'Failed to push to HubSpot',
         statusCode: 500,
       });
     }
+    const { result } = outcome;
+    return {
+      success: true,
+      hubspot: {
+        dealId: result.dealId,
+        dealUrl: result.dealUrl,
+        companiesCreated: result.companiesCreated,
+        companyContactsCreated: result.companyContactsCreated,
+        peContactsCreated: result.peContactsCreated,
+      },
+    };
   });
 
   // Re-run enrichment for a ready or pending signal (#40). Synchronous, so the caller sees the result.

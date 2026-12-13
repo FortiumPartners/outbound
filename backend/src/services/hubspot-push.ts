@@ -277,6 +277,54 @@ export async function pushSignalToHubSpot(
   };
 }
 
+/** The one Prisma call pushAndRecord needs, so tests can pass a fake. */
+export type PushRecordDb = {
+  signal: { update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<unknown> };
+};
+
+/**
+ * Pushes the signal and records the outcome on it: the deal id the moment it exists, then
+ * pushed or push_failed. A failure after the deal exists still records its id (#47).
+ */
+export async function pushAndRecord(
+  db: PushRecordDb,
+  signal: PushableSignal,
+  push: typeof pushSignalToHubSpot = pushSignalToHubSpot,
+): Promise<{ ok: true; result: PushResult } | { ok: false; error: unknown }> {
+  const where = { id: signal.id };
+  try {
+    const result = await push(signal, {
+      onDealCreated: async (dealId) => {
+        await db.signal.update({ where, data: { hubspotDealId: dealId } });
+      },
+    });
+    await db.signal.update({
+      where,
+      data: {
+        status: 'pushed',
+        hubspotDealId: result.dealId,
+        hubspotCompanyIds: result.companyIds,
+        hubspotContactIds: result.contactIds,
+        pushedAt: new Date(),
+        pushError: null,
+      },
+    });
+    return { ok: true, result };
+  } catch (error) {
+    // Store error for retry capability
+    await db.signal.update({
+      where,
+      data: {
+        status: 'push_failed',
+        pushError: error instanceof Error ? error.message : 'Unknown error',
+        // The deal exists even though the push failed; record it so the retry reuses it (#47).
+        ...(error instanceof PushError ? { hubspotDealId: error.dealId } : {}),
+      },
+    });
+    return { ok: false, error };
+  }
+}
+
 /**
  * Builds formatted note content from recommendation data.
  */

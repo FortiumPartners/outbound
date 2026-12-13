@@ -117,4 +117,48 @@ const recorder = (s: { hubspotDealId: string | null }) => ({
   assert.equal(s.hubspotDealId, 'deal-1');
 }
 
+// 5. The route's recording (pushAndRecord): the deal id is saved as soon as it exists, and kept on push_failed.
+{
+  const { pushAndRecord } = await import(process.argv[2] ?? '../src/services/hubspot-push.ts');
+  type Row = Record<string, unknown>;
+  const fakeDb = (fail: (data: Row) => boolean = () => false) => {
+    const row: Row = {};
+    return {
+      row,
+      signal: {
+        update: async ({ data }: { where: { id: string }; data: Row }) => {
+          if (fail(data)) throw new Error('db down');
+          Object.assign(row, data);
+          return row;
+        },
+      },
+    };
+  };
+
+  // A push that fails after the deal exists: the row ends push_failed WITH the deal id.
+  deals.clear(); notes.clear();
+  const db = fakeDb();
+  failAssociations = 1;
+  const out = await pushAndRecord(db, newSignal('sig-5'));
+  assert.equal(out.ok, false);
+  assert.equal(db.row.status, 'push_failed');
+  assert.equal(db.row.hubspotDealId, 'deal-1', 'push_failed lost the deal id');
+
+  // The early save itself fails: the catch still records the deal id.
+  deals.clear(); notes.clear();
+  const db2 = fakeDb((data) => data.status === undefined);
+  const out2 = await pushAndRecord(db2, newSignal('sig-6'));
+  assert.equal(out2.ok, false);
+  assert.equal(db2.row.status, 'push_failed');
+  assert.equal(db2.row.hubspotDealId, 'deal-1', 'a failed early save lost the deal id');
+
+  // A clean push: pushed, with the deal id.
+  deals.clear(); notes.clear();
+  const db3 = fakeDb();
+  const out3 = await pushAndRecord(db3, newSignal('sig-7'));
+  assert.equal(out3.ok, true);
+  assert.equal(db3.row.status, 'pushed');
+  assert.equal(db3.row.hubspotDealId, 'deal-1');
+}
+
 console.log('hubspot-push: all passed');
