@@ -15,6 +15,11 @@ assert.equal(rows[0].seat_implied, 'CTO: online-learning product, control buyer'
 assert.equal(rows[0].notes, 'says "announced"; no close');
 assert.equal(rows[1].deal_type, '');
 
+// A UTF-8 BOM (Excel/Sheets export) must not corrupt the first header.
+assert.equal(parseCsv('﻿' + csv)[0].arm, 'trigger');
+// A file missing a required column fails up front, naming it.
+assert.throws(() => parseCsv('arm,row,company\ntrigger,1,X\n'), /missing column.*domain/i);
+
 // Trigger arm: acquisition signal, trigger in the summary and tags.
 const t = pilotRowToSignal(rows[0]);
 assert.equal(t.type, 'acquisition');
@@ -32,6 +37,11 @@ const c = pilotRowToSignal(rows[1]);
 assert.equal(c.type, 'other');
 assert.equal(c.sourceId, 'control:1');
 assert.equal(c.rawPayload.domain, null, '"not verified" is not a domain');
+// Enrichment reads signal.sourceUrl into its context; for a control row that URL is the PE
+// deal release, so it is kept only as audit evidence under a key enrichment never reads.
+assert.equal(c.sourceUrl, undefined, 'control row must not expose the deal URL as sourceUrl');
+assert.equal(c.rawPayload.evidenceUrl, 'https://prnewswire.com/b.html');
+assert.equal(c.rawPayload.sourceUrl, undefined);
 assert.equal(c.rawPayload.tags.trigger, 'none');
 assert.equal(c.rawPayload.tags.arm, 'control');
 assert.equal(c.rawPayload.tags.seat, 'CIO');

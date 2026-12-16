@@ -13,7 +13,7 @@ import {
 import { pushAndRecord } from '../services/hubspot-push.js';
 import { enrichSignal, buildRecommendationJson } from '../services/enrichment-worker.js';
 import { reenrichSignal, claimForPush } from '../services/reenrich.js';
-import { buildSignalListWhere, pushRefusal, deleteRefusal } from '../services/pilot.js';
+import { buildSignalListWhere, pushRefusal, deleteRefusal, sourceChangeRefusal } from '../services/pilot.js';
 
 const PUSH_CLAIM_TTL_MS = 10 * 60 * 1000;
 import { buildSignalDigest } from '../services/signal-digest.js';
@@ -194,12 +194,22 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
       body: updateSignalSchema,
       response: {
         200: signalResponseSchema,
+        400: errorResponseSchema,
         404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const data = request.body as UpdateSignal;
+
+    if (data.source !== undefined) {
+      const existing = await prisma.signal.findUnique({ where: { id }, select: { source: true } });
+      if (!existing) {
+        return reply.status(404).send({ error: 'Not Found', message: 'Signal not found', statusCode: 404 });
+      }
+      const refusal = sourceChangeRefusal(existing.source, data.source);
+      if (refusal) return reply.status(400).send({ error: 'Bad Request', message: refusal, statusCode: 400 });
+    }
 
     try {
       const signal = await prisma.signal.update({

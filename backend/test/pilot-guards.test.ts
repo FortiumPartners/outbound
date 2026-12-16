@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 
 const mod = await import(process.argv[2] ?? '../src/services/pilot.js');
-const { PILOT_SOURCE, isPilotSource, buildSignalListWhere, pushRefusal, deleteRefusal } = mod;
+const { PILOT_SOURCE, isPilotSource, buildSignalListWhere, pushRefusal, deleteRefusal, sourceChangeRefusal } = mod;
 
 // isPilotSource: exact prefix, not a substring.
 assert.equal(PILOT_SOURCE, 'pilot-2027-01');
@@ -31,5 +31,14 @@ assert.equal(pushRefusal({ source: 'lead5', status: 'ready' }), null);
 // Delete: pilot rows refused, others allowed.
 assert.match(deleteRefusal({ source: 'pilot-2027-01' }) ?? '', /pilot/i);
 assert.equal(deleteRefusal({ source: 'lead5' }), null);
+
+// PATCH may not move a signal across the pilot boundary: a pilot renamed to lead5 could be
+// pushed or deleted, and a lead5 renamed to pilot-* would vanish from review.
+assert.match(sourceChangeRefusal('pilot-2027-01', 'lead5') ?? '', /pilot/i);
+assert.match(sourceChangeRefusal('lead5', 'pilot-2027-01') ?? '', /pilot/i);
+assert.match(sourceChangeRefusal('pilot-2027-01', 'pilot-2027-02') ?? '', /pilot/i);
+assert.equal(sourceChangeRefusal('pilot-2027-01', undefined), null, 'no source in the body is fine');
+assert.equal(sourceChangeRefusal('pilot-2027-01', 'pilot-2027-01'), null, 'unchanged source is fine');
+assert.equal(sourceChangeRefusal('lead5', 'manual'), null, 'non-pilot renames are unaffected');
 
 console.log('pilot-guards: all passed');

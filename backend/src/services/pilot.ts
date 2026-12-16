@@ -39,6 +39,17 @@ export function pushRefusal(signal: { source: string; status: string }): string 
   return null;
 }
 
+/**
+ * Why a PATCH may not change a signal's source, or null if it may. The guards above read the
+ * stored source, so moving a signal into or out of the pilot would sidestep them.
+ */
+export function sourceChangeRefusal(stored: string, next: string | undefined): string | null {
+  if (next === undefined || next === stored) return null;
+  return isPilotSource(stored) || isPilotSource(next)
+    ? 'A signal cannot be moved into or out of the pilot by changing its source'
+    : null;
+}
+
 /** Why a signal may not be deleted, or null if it may. */
 export function deleteRefusal(signal: { source: string }): string | null {
   return isPilotSource(signal.source)

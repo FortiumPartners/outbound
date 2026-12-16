@@ -6,7 +6,13 @@ import { PILOT_SOURCE } from './pilot.js';
 export type PilotRow = Record<string, string>;
 
 /** RFC 4180 CSV: quoted fields, doubled quotes, CRLF or LF. First record is the header. */
+const REQUIRED_COLUMNS = [
+  'arm', 'row', 'company', 'domain', 'pe_firm', 'close_date', 'deal_type', 'source_url',
+  'industry_naics', 'size', 'hq_country', 'seat_implied', 'hubspot_check', 'notes',
+];
+
 export function parseCsv(text: string): PilotRow[] {
+  if (text.startsWith('﻿')) text = text.slice(1);
   const records: string[][] = [];
   let field = '';
   let record: string[] = [];
@@ -27,6 +33,8 @@ export function parseCsv(text: string): PilotRow[] {
   }
   if (field !== '' || record.length) { record.push(field); records.push(record); }
   const [header, ...rows] = records.filter(r => !(r.length === 1 && r[0] === ''));
+  const missing = REQUIRED_COLUMNS.filter(c => !header?.includes(c));
+  if (missing.length) throw new Error(`pilot CSV is missing column(s): ${missing.join(', ')}`);
   return rows.map(r => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ''])));
 }
 
@@ -64,7 +72,9 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
     type: isTrigger ? 'acquisition' : 'other',
     source: PILOT_SOURCE,
     sourceId: `${arm}:${row.row}`,
-    sourceUrl: httpUrl(row.source_url.trim()),
+    // Enrichment reads sourceUrl into its context. A control row's URL is the old PE deal
+    // release, so it is kept as audit evidence under a key enrichment does not read.
+    sourceUrl: isTrigger ? httpUrl(row.source_url.trim()) : undefined,
     summary: isTrigger
       ? `${company}: ${row.deal_type || 'PE deal'} by ${peFirm} (${row.close_date})`
       : `${company}: pilot control arm`,
@@ -73,6 +83,7 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
       company,
       domain,
       peFirm,
+      evidenceUrl: httpUrl(row.source_url.trim()) ?? null,
       closeDate: row.close_date,
       dealType: row.deal_type,
       industryNaics: row.industry_naics,
