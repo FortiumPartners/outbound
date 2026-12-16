@@ -668,7 +668,16 @@ export class HubSpotClient {
     lastName: string,
     properties: Record<string, string> = {}
   ): Promise<{ id: string; created: boolean }> {
-    // Search by first and last name
+    // With an email, the email is the identity: two people can share a name, and a
+    // same-name contact with another email is someone else. Name matching is only for
+    // callers that have no email (Lead5 contacts).
+    const email = properties.email?.trim().toLowerCase();
+    const filters = email
+      ? [{ propertyName: 'email', operator: 'EQ', value: email }]
+      : [
+          { propertyName: 'firstname', operator: 'EQ', value: firstName },
+          { propertyName: 'lastname', operator: 'EQ', value: lastName },
+        ];
     const searchResponse = await rateLimitedRequest(() =>
       fetch(`${HUBSPOT_API_BASE}/crm/v3/objects/contacts/search`, {
         method: 'POST',
@@ -676,24 +685,19 @@ export class HubSpotClient {
           'Authorization': `Bearer ${this.accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          filterGroups: [{
-            filters: [
-              { propertyName: 'firstname', operator: 'EQ', value: firstName },
-              { propertyName: 'lastname', operator: 'EQ', value: lastName },
-            ],
-          }],
-          limit: 1,
-        }),
+        body: JSON.stringify({ filterGroups: [{ filters }], limit: 1 }),
       })
     );
 
-    if (searchResponse.ok) {
-      const searchData = await searchResponse.json();
-      if (searchData.results?.length > 0) {
-        return { id: searchData.results[0].id, created: false };
-      }
+    // A failed search must not fall through to create: that makes a duplicate contact.
+    if (!searchResponse.ok) {
+      throw new Error(`Contact search failed: ${searchResponse.status} - ${await searchResponse.text()}`);
     }
+    const searchData = await searchResponse.json();
+    if (searchData.results?.length > 0) {
+      return { id: searchData.results[0].id, created: false };
+    }
+    if (email) properties = { ...properties, email };
 
     // Create new contact
     const response = await rateLimitedRequest(() =>

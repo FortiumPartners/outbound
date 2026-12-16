@@ -10,7 +10,7 @@
     "test:schemas": "tsx test/schemas.test.ts",
     "test:cors": "tsx test/cors.test.ts",
     "digest": "node dist/scripts/send-digest.js",
-    "test": "tsx test/partnerconnect-client.test.ts && tsx test/signal-digest.test.ts && tsx test/reenrich.test.ts && tsx test/hubspot-push.test.ts && tsx test/pilot-guards.test.ts && tsx test/pilot-import.test.ts",
+    "test": "tsx test/partnerconnect-client.test.ts && tsx test/signal-digest.test.ts && tsx test/reenrich.test.ts && tsx test/hubspot-push.test.ts && tsx test/pilot-guards.test.ts && tsx test/pilot-import.test.ts && tsx test/hubspot-contact-match.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy"
