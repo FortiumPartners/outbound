@@ -17,6 +17,8 @@ assert.equal(rows[1].deal_type, '');
 
 // A UTF-8 BOM (Excel/Sheets export) must not corrupt the first header.
 assert.equal(parseCsv('﻿' + csv)[0].arm, 'trigger');
+// An unclosed quote would swallow every later row; it must fail, not return a partial list.
+assert.throws(() => parseCsv(csv.replace('"no bet trigger found"', '"no bet trigger found') + 'control,2,X,x.com,P,2022,,https://x.com,54,n,US,CIO,n,ok\n'), /unclosed quote/i);
 // A file missing a required column fails up front, naming it.
 assert.throws(() => parseCsv('arm,row,company\ntrigger,1,X\n'), /missing column.*domain/i);
 

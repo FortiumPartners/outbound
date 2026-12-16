@@ -31,6 +31,7 @@ export function parseCsv(text: string): PilotRow[] {
       records.push(record); record = [];
     } else field += ch;
   }
+  if (quoted) throw new Error(`pilot CSV has an unclosed quote in record ${records.length + 1}`);
   if (field !== '' || record.length) { record.push(field); records.push(record); }
   const [header, ...rows] = records.filter(r => !(r.length === 1 && r[0] === ''));
   const missing = REQUIRED_COLUMNS.filter(c => !header?.includes(c));
