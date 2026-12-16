@@ -36,6 +36,12 @@ export function parseCsv(text: string): PilotRow[] {
   const [header, ...rows] = records.filter(r => !(r.length === 1 && r[0] === ''));
   const missing = REQUIRED_COLUMNS.filter(c => !header?.includes(c));
   if (missing.length) throw new Error(`pilot CSV is missing column(s): ${missing.join(', ')}`);
+  // A ragged row (an unquoted comma, a stray quote that merged rows) shifts every later field.
+  rows.forEach((r, i) => {
+    if (r.length !== header.length) {
+      throw new Error(`pilot CSV record ${i + 2} has ${r.length} fields, header has ${header.length}`);
+    }
+  });
   return rows.map(r => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ''])));
 }
 
@@ -82,6 +88,8 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
     rawPayload: {
       companyName: company,
       company,
+      // Enrichment reads jobTitle as the role it matches partners against.
+      jobTitle: seat,
       domain,
       peFirm,
       evidenceUrl: httpUrl(row.source_url.trim()) ?? null,

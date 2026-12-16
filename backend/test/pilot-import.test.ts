@@ -19,6 +19,10 @@ assert.equal(rows[1].deal_type, '');
 assert.equal(parseCsv('﻿' + csv)[0].arm, 'trigger');
 // An unclosed quote would swallow every later row; it must fail, not return a partial list.
 assert.throws(() => parseCsv(csv.replace('"no bet trigger found"', '"no bet trigger found') + 'control,2,X,x.com,P,2022,,https://x.com,54,n,US,CIO,n,ok\n'), /unclosed quote/i);
+// A row whose field count differs from the header (an unquoted comma, a stray quote that
+// merged two rows) shifts every later field; it must fail, naming the record.
+assert.throws(() => parseCsv(csv + 'control,3,Acme, Inc,acme.com,P,2022,,https://x.com,54,n,US,CIO,n,ok\n'), /record 4.*15 fields.*14/i);
+assert.throws(() => parseCsv(csv + 'control,3,Acme\n'), /record 4.*3 fields/i);
 // A file missing a required column fails up front, naming it.
 assert.throws(() => parseCsv('arm,row,company\ntrigger,1,X\n'), /missing column.*domain/i);
 
@@ -33,6 +37,8 @@ assert.equal(t.rawPayload.domain, 'aceable.com');
 assert.equal(t.rawPayload.peFirm, 'Mill Point Capital');
 assert.deepEqual(t.rawPayload.tags, { arm: 'trigger', trigger: 'acquisition', ownership: 'pe-backed', seat: 'CTO', industry: '61' });
 assert.match(t.summary, /Mill Point Capital/);
+// Enrichment reads rawPayload.jobTitle as the role (else falls back to the summary).
+assert.equal(t.rawPayload.jobTitle, 'CTO');
 
 // Control arm: type other, no trigger anywhere a draft would read it.
 const c = pilotRowToSignal(rows[1]);
@@ -47,6 +53,7 @@ assert.equal(c.rawPayload.sourceUrl, undefined);
 assert.equal(c.rawPayload.tags.trigger, 'none');
 assert.equal(c.rawPayload.tags.arm, 'control');
 assert.equal(c.rawPayload.tags.seat, 'CIO');
+assert.equal(c.rawPayload.jobTitle, 'CIO');
 assert.doesNotMatch(c.summary, /acqui|Renovus|close/i, 'control summary must not carry a trigger');
 
 // Unknown arm is a hard error, never a silent default.
