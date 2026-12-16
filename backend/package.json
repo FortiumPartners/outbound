@@ -5,15 +5,15 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js",
+    "start": "prisma migrate deploy && node dist/index.js",
     "test:headers": "tsx test/security-headers.test.ts",
     "test:schemas": "tsx test/schemas.test.ts",
     "test:cors": "tsx test/cors.test.ts",
     "digest": "node dist/scripts/send-digest.js",
     "test": "tsx test/partnerconnect-client.test.ts && tsx test/signal-digest.test.ts && tsx test/reenrich.test.ts && tsx test/hubspot-push.test.ts",
     "db:generate": "prisma generate",
-    "db:push": "prisma db push",
-    "db:migrate": "prisma migrate dev"
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.71.2",

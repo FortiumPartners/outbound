@@ -150,15 +150,23 @@ outbound/
 
 ## Database Commands
 
+Schema changes go through migrations in `backend/prisma/migrations/`. The API's `npm start`
+runs `prisma migrate deploy` before it boots, so a merged migration applies on the next deploy.
+
+**Never `prisma db push` against prod.** The prod database (`outbound_webhook`) also holds another
+service's live tables (`webhook_events`, `submissions`, `votes`, ...). They are not in
+schema.prisma, so `db push --accept-data-loss` would drop them. `migrate deploy` only runs
+migration files and never touches tables it doesn't own.
+
 ```bash
 # Generate client (after schema changes)
 docker compose exec api npx prisma generate
 
-# Push schema to database
-docker compose exec api npx prisma db push
-
-# Create migration
+# Create a migration after editing schema.prisma (local DB)
 docker compose exec api npx prisma migrate dev --name <name>
+
+# Apply pending migrations (what `npm start` does)
+docker compose exec api npx prisma migrate deploy
 
 # Open Prisma Studio
 docker compose exec api npx prisma studio

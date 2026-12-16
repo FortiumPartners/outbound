@@ -175,6 +175,7 @@ model Signal {
   account         Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
   contact         Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
   hypotheses      Hypothesis[]
+  plays           Play[]
 
   @@unique([source, sourceId])
   @@index([status])
@@ -245,6 +246,14 @@ model Play {
   id           String   @id @default(uuid())
   hypothesisId String?  @map("hypothesis_id")
 
+  // Pilot tracking: the signal (target company) the play belongs to, who it went to,
+  // the Apollo message/task id it mirrors, and the measurement tags
+  // (seat, mode, industry, ownership, trigger, arm, r1-r3).
+  signalId     String?  @map("signal_id")
+  contactEmail String?  @map("contact_email")
+  externalId   String?  @unique @map("external_id")
+  tags         Json?
+
   // Action details
   type         String   // email_sent, linkedin_message, call_made, meeting_booked, gift_sent
   channel      String?
@@ -271,7 +280,9 @@ model Play {
 
   // Relations
   hypothesis   Hypothesis? @relation(fields: [hypothesisId], references: [id], onDelete: SetNull)
+  signal       Signal?     @relation(fields: [signalId], references: [id], onDelete: SetNull)
 
+  @@index([signalId])
   @@map("plays")
 }
 
