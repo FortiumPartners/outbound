@@ -35,6 +35,8 @@ FROM base AS runner
 ENV NODE_ENV=production
 
 COPY --from=builder /app/dist ./dist
+# Full node_modules, dev deps included: `npm start` runs the prisma CLI (migrate deploy).
+# Don't prune dev dependencies here without moving prisma to dependencies first.
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/prisma ./prisma

@@ -155,8 +155,15 @@ runs `prisma migrate deploy` before it boots, so a merged migration applies on t
 
 **Never `prisma db push` against prod.** The prod database (`outbound_webhook`) also holds another
 service's live tables (`webhook_events`, `submissions`, `votes`, ...). They are not in
-schema.prisma, so `db push --accept-data-loss` would drop them. `migrate deploy` only runs
-migration files and never touches tables it doesn't own.
+schema.prisma, so `db push --accept-data-loss` would drop them. `migrate dev` is just as
+dangerous there: on drift it offers to reset the schema. Run `migrate dev` only against a
+throwaway local Postgres. `migrate deploy` only runs migration files and never touches tables
+it doesn't own.
+
+Prod was baselined on 2026-12-16 (`prisma migrate resolve --applied 0_init`). Any other
+database that already has the tables but no `_prisma_migrations` table (an old `db push` DB,
+a restored backup) needs that same one-time command before its first deploy, or
+`migrate deploy` fails with P3005 and the API won't start.
 
 ```bash
 # Generate client (after schema changes)

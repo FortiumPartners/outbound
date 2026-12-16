@@ -58,6 +58,8 @@ Add these fields after line 140 (`hypothesisCount`):
 
 Run: `docker compose exec api npx prisma db push`
 
+> Superseded 2026-12-16: the repo uses Prisma migrations now, and `db push` must never run against prod (see CLAUDE.md, Database Commands).
+
 Expected: Schema updated successfully
 
 **Step 3: Verify migration**
