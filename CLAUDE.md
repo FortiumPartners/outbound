@@ -170,7 +170,11 @@ a restored backup) needs that same one-time command before its first deploy, or
 docker compose exec api npx prisma generate
 
 # Create a migration after editing schema.prisma (local DB)
-docker compose exec api npx prisma migrate dev --name <name>
+# compose ships no Postgres and the api container reads DATABASE_URL from .env, so start a
+# throwaway one and point the command at it explicitly. Never run this with .env's URL.
+docker run -d --rm --name outbound-migdev -p 127.0.0.1:55499:5432 -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=outbound postgres:16-alpine
+(cd backend && DATABASE_URL=postgresql://postgres:dev@localhost:55499/outbound npx prisma migrate dev --name <name>)
+docker stop outbound-migdev
 
 # Apply pending migrations (what `npm start` does)
 docker compose exec api npx prisma migrate deploy
