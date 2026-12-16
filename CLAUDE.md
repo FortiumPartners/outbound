@@ -150,15 +150,34 @@ outbound/
 
 ## Database Commands
 
+Schema changes go through migrations in `backend/prisma/migrations/`. The API's `npm start`
+runs `prisma migrate deploy` before it boots, so a merged migration applies on the next deploy.
+
+**Never `prisma db push` against prod.** The prod database (`outbound_webhook`) also holds another
+service's live tables (`webhook_events`, `submissions`, `votes`, ...). They are not in
+schema.prisma, so `db push --accept-data-loss` would drop them. `migrate dev` is just as
+dangerous there: on drift it offers to reset the schema. Run `migrate dev` only against a
+throwaway local Postgres. `migrate deploy` only runs migration files and never touches tables
+it doesn't own.
+
+Prod was baselined on 2026-12-16 (`prisma migrate resolve --applied 0_init`). Any other
+database that already has the tables but no `_prisma_migrations` table (an old `db push` DB,
+a restored backup) needs that same one-time command before its first deploy, or
+`migrate deploy` fails with P3005 and the API won't start.
+
 ```bash
 # Generate client (after schema changes)
 docker compose exec api npx prisma generate
 
-# Push schema to database
-docker compose exec api npx prisma db push
+# Create a migration after editing schema.prisma (local DB)
+# compose ships no Postgres and the api container reads DATABASE_URL from .env, so start a
+# throwaway one and point the command at it explicitly. Never run this with .env's URL.
+docker run -d --rm --name outbound-migdev -p 127.0.0.1:55499:5432 -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=outbound postgres:16-alpine
+(cd backend && DATABASE_URL=postgresql://postgres:dev@localhost:55499/outbound npx prisma migrate dev --name <name>)
+docker stop outbound-migdev
 
-# Create migration
-docker compose exec api npx prisma migrate dev --name <name>
+# Apply pending migrations (what `npm start` does)
+docker compose exec api npx prisma migrate deploy
 
 # Open Prisma Studio
 docker compose exec api npx prisma studio
