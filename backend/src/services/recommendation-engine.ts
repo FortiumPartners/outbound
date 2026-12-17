@@ -919,7 +919,7 @@ Target Contact:
 
 Opportunity Context:
 - Company: ${context.company.name}
-- Position: ${context.jobTitle}
+- Position: ${context.jobTitle}${context.trigger ? `\n- Trigger: ${context.trigger}` : ''}
 - Metro: ${context.company.metro}
 
 Our Connections:

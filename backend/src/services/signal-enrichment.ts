@@ -9,6 +9,7 @@ interface SignalPayload {
   companyName?: string;
   company?: string;
   jobTitle?: string;
+  trigger?: string;
   metro?: string;
   peContacts?: Array<{ name: string; title: string; organization: string }>;
   contacts?: Array<{ name: string; title: string }>;
@@ -83,6 +84,7 @@ export function buildOpportunityContext(signal: Signal): OpportunityContext {
       ...(ownership && { ownership }),
     },
     jobTitle,
+    ...(payload.trigger && { trigger: payload.trigger }),
     peContacts,
     peFirms,
     sourceUrl,

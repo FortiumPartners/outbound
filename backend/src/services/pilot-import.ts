@@ -17,19 +17,27 @@ export function parseCsv(text: string): PilotRow[] {
   let field = '';
   let record: string[] = [];
   let quoted = false;
+  let closed = false; // the field's closing quote was read; only a delimiter may follow
+  let fieldStarted = false;
+  const stray = () => new Error(`pilot CSV has a stray quote in record ${records.length + 1}`);
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quoted) {
       if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
-      else if (ch === '"') quoted = false;
+      else if (ch === '"') { quoted = false; closed = true; }
       else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ',') { record.push(field); field = ''; }
+    } else if (ch === ',') { record.push(field); field = ''; closed = false; fieldStarted = false; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
-      record.push(field); field = '';
+      record.push(field); field = ''; closed = false; fieldStarted = false;
       records.push(record); record = [];
-    } else field += ch;
+    } else if (closed) throw stray();
+    else if (ch === '"') {
+      // A quote opens a field only at its start; mid-field it would swallow the rest of the file.
+      if (fieldStarted) throw stray();
+      quoted = true;
+      fieldStarted = true;
+    } else { field += ch; fieldStarted = true; }
   }
   if (quoted) throw new Error(`pilot CSV has an unclosed quote in record ${records.length + 1}`);
   if (field !== '' || record.length) { record.push(field); records.push(record); }
@@ -88,12 +96,10 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
     rawPayload: {
       companyName: company,
       company,
-      // Enrichment reads jobTitle as the role it matches partners against and as the prompt's
-      // "Position" line. Trigger rows carry the deal there (the seat leads, so the role still
-      // normalizes); control rows carry only the seat.
-      jobTitle: isTrigger
-        ? `${seat} after ${row.deal_type || 'PE deal'} by ${peFirm} (${row.close_date})`
-        : seat,
+      // Enrichment reads jobTitle as the role it matches partners against, so it is only the seat.
+      // The deal goes in `trigger`, which enrichment passes to the opener; control rows have none.
+      jobTitle: seat,
+      ...(isTrigger && { trigger: `${row.deal_type || 'PE deal'} by ${peFirm} (${row.close_date})` }),
       domain,
       peFirm,
       evidenceUrl: httpUrl(row.source_url.trim()) ?? null,

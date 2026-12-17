@@ -23,6 +23,10 @@ assert.throws(() => parseCsv(csv.replace('"no bet trigger found"', '"no bet trig
 // merged two rows) shifts every later field; it must fail, naming the record.
 assert.throws(() => parseCsv(csv + 'control,3,Acme, Inc,acme.com,P,2022,,https://x.com,54,n,US,CIO,n,ok\n'), /record 4.*15 fields.*14/i);
 assert.throws(() => parseCsv(csv + 'control,3,Acme\n'), /record 4.*3 fields/i);
+// A quote inside an unquoted field (Acme "Holdings) would open a quoted field and merge rows.
+assert.throws(() => parseCsv(csv + 'control,3,Acme "Holdings,acme.com,P,2022,,https://x.com,54,n,US,CIO,n,ok\ncontrol,4,B,b.com,P,2022,,https://x.com,54,n,US,CIO,n,"ok"\n'), /stray quote.*record 4/i);
+// Text after a closing quote ("Acme" Inc) is malformed too.
+assert.throws(() => parseCsv(csv + 'control,3,"Acme" Inc,acme.com,P,2022,,https://x.com,54,n,US,CIO,n,ok\n'), /stray quote.*record 4/i);
 // A file missing a required column fails up front, naming it.
 assert.throws(() => parseCsv('arm,row,company\ntrigger,1,X\n'), /missing column.*domain/i);
 
@@ -37,11 +41,19 @@ assert.equal(t.rawPayload.domain, 'aceable.com');
 assert.equal(t.rawPayload.peFirm, 'Mill Point Capital');
 assert.deepEqual(t.rawPayload.tags, { arm: 'trigger', trigger: 'acquisition', ownership: 'pe-backed', seat: 'CTO', industry: '61' });
 assert.match(t.summary, /Mill Point Capital/);
-// Enrichment reads rawPayload.jobTitle as the role and the prompt's "Position" line. A trigger
-// row carries the deal there; the role still normalizes from it. Control rows carry only the seat.
+// Enrichment reads rawPayload.jobTitle as the role, so it is the bare seat on both arms: role
+// matching scans the whole string in a fixed order, and a firm name like "CFO Partners" would win.
+// The deal rides in rawPayload.trigger, which enrichment carries into the context.
 const { normalizeRoleCode } = await import('../src/services/partnerconnect-client.js');
-assert.match(t.rawPayload.jobTitle, /^CTO\b.*Mill Point Capital.*2026-12-14/);
-assert.equal(normalizeRoleCode(t.rawPayload.jobTitle), 'CTO');
+const { buildOpportunityContext } = await import('../src/services/signal-enrichment.js');
+assert.equal(t.rawPayload.jobTitle, 'CTO');
+const cfoFirm = pilotRowToSignal({ ...rows[0], seat_implied: 'CIO', pe_firm: 'CFO Partners' });
+assert.equal(normalizeRoleCode(cfoFirm.rawPayload.jobTitle), 'CIO');
+const asSignal = (s: { summary: string; sourceUrl?: string; rawPayload: unknown }) =>
+  ({ id: 's1', summary: s.summary, sourceUrl: s.sourceUrl ?? null, rawPayload: s.rawPayload, createdAt: new Date('2026-12-17') }) as never;
+const tctx = buildOpportunityContext(asSignal(t));
+assert.equal(tctx.jobTitle, 'CTO');
+assert.match(tctx.trigger ?? '', /acquisition by Mill Point Capital \(2026-12-14\)/);
 
 // Control arm: type other, no trigger anywhere a draft would read it.
 const c = pilotRowToSignal(rows[1]);
@@ -58,6 +70,8 @@ assert.equal(c.rawPayload.tags.arm, 'control');
 assert.equal(c.rawPayload.tags.seat, 'CIO');
 assert.equal(c.rawPayload.jobTitle, 'CIO');
 assert.equal(normalizeRoleCode(c.rawPayload.jobTitle), 'CIO');
+assert.equal(c.rawPayload.trigger, undefined, 'control row must carry no trigger');
+assert.equal(buildOpportunityContext(asSignal(c)).trigger, undefined);
 assert.doesNotMatch(c.summary, /acqui|Renovus|close/i, 'control summary must not carry a trigger');
 
 // Unknown arm is a hard error, never a silent default.
