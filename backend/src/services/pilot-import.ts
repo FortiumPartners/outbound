@@ -88,8 +88,12 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
     rawPayload: {
       companyName: company,
       company,
-      // Enrichment reads jobTitle as the role it matches partners against.
-      jobTitle: seat,
+      // Enrichment reads jobTitle as the role it matches partners against and as the prompt's
+      // "Position" line. Trigger rows carry the deal there (the seat leads, so the role still
+      // normalizes); control rows carry only the seat.
+      jobTitle: isTrigger
+        ? `${seat} after ${row.deal_type || 'PE deal'} by ${peFirm} (${row.close_date})`
+        : seat,
       domain,
       peFirm,
       evidenceUrl: httpUrl(row.source_url.trim()) ?? null,

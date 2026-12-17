@@ -37,8 +37,11 @@ assert.equal(t.rawPayload.domain, 'aceable.com');
 assert.equal(t.rawPayload.peFirm, 'Mill Point Capital');
 assert.deepEqual(t.rawPayload.tags, { arm: 'trigger', trigger: 'acquisition', ownership: 'pe-backed', seat: 'CTO', industry: '61' });
 assert.match(t.summary, /Mill Point Capital/);
-// Enrichment reads rawPayload.jobTitle as the role (else falls back to the summary).
-assert.equal(t.rawPayload.jobTitle, 'CTO');
+// Enrichment reads rawPayload.jobTitle as the role and the prompt's "Position" line. A trigger
+// row carries the deal there; the role still normalizes from it. Control rows carry only the seat.
+const { normalizeRoleCode } = await import('../src/services/partnerconnect-client.js');
+assert.match(t.rawPayload.jobTitle, /^CTO\b.*Mill Point Capital.*2026-12-14/);
+assert.equal(normalizeRoleCode(t.rawPayload.jobTitle), 'CTO');
 
 // Control arm: type other, no trigger anywhere a draft would read it.
 const c = pilotRowToSignal(rows[1]);
@@ -54,6 +57,7 @@ assert.equal(c.rawPayload.tags.trigger, 'none');
 assert.equal(c.rawPayload.tags.arm, 'control');
 assert.equal(c.rawPayload.tags.seat, 'CIO');
 assert.equal(c.rawPayload.jobTitle, 'CIO');
+assert.equal(normalizeRoleCode(c.rawPayload.jobTitle), 'CIO');
 assert.doesNotMatch(c.summary, /acqui|Renovus|close/i, 'control summary must not carry a trigger');
 
 // Unknown arm is a hard error, never a silent default.
