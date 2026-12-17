@@ -13,6 +13,7 @@ import {
 import { pushAndRecord } from '../services/hubspot-push.js';
 import { enrichSignal, buildRecommendationJson } from '../services/enrichment-worker.js';
 import { reenrichSignal, claimForPush } from '../services/reenrich.js';
+import { buildSignalListWhere, pushRefusal, deleteRefusal, sourceChangeRefusal } from '../services/pilot.js';
 
 const PUSH_CLAIM_TTL_MS = 10 * 60 * 1000;
 import { buildSignalDigest } from '../services/signal-digest.js';
@@ -54,13 +55,7 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
     };
     const skip = (page - 1) * limit;
 
-    const where: Record<string, unknown> = {};
-    if (accountId) where.accountId = accountId;
-    if (contactId) where.contactId = contactId;
-    if (type) where.type = type;
-    if (severity) where.severity = severity;
-    if (status) where.status = status;
-    if (source) where.source = source;
+    const where = buildSignalListWhere({ accountId, contactId, type, severity, status, source });
 
     const [signals, total] = await Promise.all([
       prisma.signal.findMany({
@@ -199,12 +194,22 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
       body: updateSignalSchema,
       response: {
         200: signalResponseSchema,
+        400: errorResponseSchema,
         404: errorResponseSchema,
       },
     },
   }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const data = request.body as UpdateSignal;
+
+    if (data.source !== undefined) {
+      const existing = await prisma.signal.findUnique({ where: { id }, select: { source: true } });
+      if (!existing) {
+        return reply.status(404).send({ error: 'Not Found', message: 'Signal not found', statusCode: 404 });
+      }
+      const refusal = sourceChangeRefusal(existing.source, data.source);
+      if (refusal) return reply.status(400).send({ error: 'Bad Request', message: refusal, statusCode: 400 });
+    }
 
     try {
       const signal = await prisma.signal.update({
@@ -249,6 +254,12 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
   }, async (request, reply) => {
     const { id } = request.params as { id: string };
 
+    const existing = await prisma.signal.findUnique({ where: { id }, select: { source: true } });
+    const refusal = existing && deleteRefusal(existing);
+    if (refusal) {
+      return reply.status(400).send({ error: 'Bad Request', message: refusal, statusCode: 400 });
+    }
+
     try {
       await prisma.signal.delete({ where: { id } });
       return reply.status(204).send();
@@ -286,12 +297,9 @@ export const signalRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Not Found', message: 'Signal not found', statusCode: 404 });
     }
 
-    if (signal.status === 'pushed') {
-      return reply.status(400).send({ error: 'Bad Request', message: 'Signal already pushed to HubSpot', statusCode: 400 });
-    }
-
-    if (signal.status === 'archived') {
-      return reply.status(400).send({ error: 'Bad Request', message: 'Cannot push archived signal', statusCode: 400 });
+    const refusal = pushRefusal(signal);
+    if (refusal) {
+      return reply.status(400).send({ error: 'Bad Request', message: refusal, statusCode: 400 });
     }
 
     // A claim older than PUSH_CLAIM_TTL_MS is from a push that died mid-flight (process restart);

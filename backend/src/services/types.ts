@@ -47,6 +47,7 @@ export interface OpportunityContext {
     ownership?: string;
   };
   jobTitle: string;
+  trigger?: string;  // The event behind the outreach (e.g. a PE acquisition), when there is one
   peContacts: PEContact[];
   peFirms: string[]; // Extracted unique PE firm names
   sourceUrl: string;
