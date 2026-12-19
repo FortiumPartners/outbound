@@ -39,7 +39,8 @@ assert.equal(t.sourceUrl, 'https://www.prnewswire.com/a.html');
 assert.equal(t.rawPayload.companyName, 'Aceable');
 assert.equal(t.rawPayload.domain, 'aceable.com');
 assert.equal(t.rawPayload.peFirm, 'Mill Point Capital');
-assert.deepEqual(t.rawPayload.tags, { arm: 'trigger', trigger: 'acquisition', ownership: 'pe-backed', seat: 'CTO', industry: '61' });
+// Tags use CPO's taxonomy (config/taxonomy.json): seat is the function, the title is kept apart.
+assert.deepEqual(t.rawPayload.tags, { arm: 'trigger', trigger: 'acquisition', ownership: 'pe_backed', seat: 'technology', mode: 'interim', title: 'CTO', industry: '61' });
 assert.match(t.summary, /Mill Point Capital/);
 // Enrichment reads rawPayload.jobTitle as the role, so it is the bare seat on both arms: role
 // matching scans the whole string in a fixed order, and a firm name like "CFO Partners" would win.
@@ -67,7 +68,8 @@ assert.equal(c.rawPayload.evidenceUrl, 'https://prnewswire.com/b.html');
 assert.equal(c.rawPayload.sourceUrl, undefined);
 assert.equal(c.rawPayload.tags.trigger, 'none');
 assert.equal(c.rawPayload.tags.arm, 'control');
-assert.equal(c.rawPayload.tags.seat, 'CIO');
+assert.equal(c.rawPayload.tags.seat, 'technology');
+assert.equal(c.rawPayload.tags.title, 'CIO');
 assert.equal(c.rawPayload.jobTitle, 'CIO');
 assert.equal(normalizeRoleCode(c.rawPayload.jobTitle), 'CIO');
 assert.equal(c.rawPayload.trigger, undefined, 'control row must carry no trigger');
@@ -84,5 +86,32 @@ const plan = planImport(rows, new Set(['trigger:3']));
 assert.deepEqual(plan.toCreate.map((s: { sourceId: string }) => s.sourceId), ['control:1']);
 assert.deepEqual(plan.skipped, ['trigger:3']);
 assert.throws(() => planImport([rows[0], rows[0]], new Set()), /duplicate/i);
+
+// planSync: the import is create-only, so corrections to the CSV (CPO's confirmed domains, new
+// columns) reach prod as PATCHes of rows that changed. Unchanged rows are left alone.
+const { planSync } = mod;
+const stored = new Map([
+  [t.sourceId, { id: 'id-t', summary: t.summary, sourceUrl: t.sourceUrl ?? null, rawPayload: structuredClone(t.rawPayload) }],
+  [c.sourceId, { id: 'id-c', summary: c.summary, sourceUrl: null, rawPayload: { ...structuredClone(c.rawPayload), tags: { ...c.rawPayload.tags, ownership: 'pe-backed' } } }],
+]);
+const fixedRows = [rows[0], { ...rows[1], domain: 'profitoptics.com' }];
+const sync = planSync(fixedRows, stored);
+assert.deepEqual(sync.missing, []);
+assert.equal(sync.patches.length, 1, 'only the changed row is patched');
+assert.equal(sync.patches[0].id, 'id-c');
+assert.deepEqual(sync.patches[0].changed, ['domain', 'tags']);
+assert.equal(sync.patches[0].body.rawPayload.domain, 'profitoptics.com');
+assert.equal('sourceUrl' in sync.patches[0].body, false, 'control PATCH never sets a sourceUrl');
+// A row in the CSV that was never imported is reported, never silently created by a sync.
+assert.deepEqual(planSync(fixedRows, new Map([[t.sourceId, stored.get(t.sourceId)!]])).missing, ['control:1']);
+// Key order in the stored JSON must not read as a change.
+const reordered = new Map([[t.sourceId, { ...stored.get(t.sourceId)!, rawPayload: Object.fromEntries(Object.entries(t.rawPayload).reverse()) }]]);
+assert.equal(planSync([rows[0]], reordered).patches.length, 0);
+
+// pe_firm_domain is optional: when CPO adds the column it rides in rawPayload.peFirmDomain.
+const withPe = parseCsv(csv.replace('notes\r\n', 'notes,pe_firm_domain\r\n').replace('no close"\r\n', 'no close",millpoint.com\r\n').replace('"no bet trigger found"\n', '"no bet trigger found",\n'));
+assert.equal(pilotRowToSignal(withPe[0]).rawPayload.peFirmDomain, 'millpoint.com');
+assert.equal(pilotRowToSignal(withPe[1]).rawPayload.peFirmDomain, null);
+assert.equal(t.rawPayload.peFirmDomain, null, 'no column means null');
 
 console.log('pilot-import: all passed');

@@ -102,6 +102,8 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
       ...(isTrigger && { trigger: `${row.deal_type || 'PE deal'} by ${peFirm} (${row.close_date})` }),
       domain,
       peFirm,
+      // Optional column (CPO adds it for the operating-partner match); null when absent or invalid.
+      peFirmDomain: DOMAIN_RE.test(row.pe_firm_domain?.trim() ?? '') ? row.pe_firm_domain.trim().toLowerCase() : null,
       evidenceUrl: httpUrl(row.source_url.trim()) ?? null,
       closeDate: row.close_date,
       dealType: row.deal_type,
@@ -113,15 +115,62 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
       notes: row.notes,
       arm,
       row: Number(row.row),
+      // Values from CPO's config/taxonomy.json: seat is the function, title the role within it.
       tags: {
         arm,
         trigger: isTrigger ? 'acquisition' : 'none',
-        ownership: peFirm ? 'pe-backed' : 'unknown',
-        seat,
+        ownership: peFirm ? 'pe_backed' : 'unknown',
+        seat: 'technology',
+        mode: 'interim',
+        title: seat,
         industry: row.industry_naics,
       },
     },
   };
+}
+
+export type StoredPilotSignal = { id: string; summary: string | null; sourceUrl: string | null; rawPayload: unknown };
+export type PilotPatch = {
+  id: string;
+  sourceId: string;
+  changed: string[];
+  body: { summary: string; rawPayload: PilotSignal['rawPayload']; sourceUrl?: string };
+};
+
+/** JSON with object keys sorted, so stored key order never reads as a change. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_k, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map(k => [k, (v as Record<string, unknown>)[k]]))
+      : v);
+}
+
+/**
+ * PATCHes that bring imported pilot signals in line with the CSV. The import is create-only, so
+ * this is how a corrected domain or a new column reaches prod. Rows not yet imported are listed
+ * in `missing` and never created here.
+ */
+export function planSync(rows: PilotRow[], stored: Map<string, StoredPilotSignal>): { patches: PilotPatch[]; missing: string[] } {
+  const patches: PilotPatch[] = [];
+  const missing: string[] = [];
+  for (const row of rows) {
+    const want = pilotRowToSignal(row);
+    const have = stored.get(want.sourceId);
+    if (!have) { missing.push(want.sourceId); continue; }
+    const haveRaw = (have.rawPayload ?? {}) as Record<string, unknown>;
+    const keys = [...new Set([...Object.keys(want.rawPayload), ...Object.keys(haveRaw)])].sort();
+    const changed = keys.filter(k => canonical(want.rawPayload[k] ?? null) !== canonical(haveRaw[k] ?? null));
+    if (want.summary !== have.summary) changed.push('summary');
+    if ((want.sourceUrl ?? null) !== have.sourceUrl) changed.push('sourceUrl');
+    if (!changed.length) continue;
+    patches.push({
+      id: have.id,
+      sourceId: want.sourceId,
+      changed,
+      body: { summary: want.summary, rawPayload: want.rawPayload, ...(want.sourceUrl && { sourceUrl: want.sourceUrl }) },
+    });
+  }
+  return { patches, missing };
 }
 
 /** Signals to create, skipping sourceIds already imported. A repeated sourceId in the file is an error. */
