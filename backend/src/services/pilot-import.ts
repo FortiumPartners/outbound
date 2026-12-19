@@ -137,7 +137,37 @@ export type PilotPatch = {
   /** A changed field feeds buildOpportunityContext, so the stored recommendation is stale. */
   reenrich: boolean;
   body: { summary: string; rawPayload: PilotSignal['rawPayload']; sourceUrl?: string };
+  /** On a re-enrich patch: the stored values, put back if the re-enrich fails so the next sync retries. */
+  revert?: { summary?: string; rawPayload: unknown };
 };
+
+type Call = (path: string, init: { method: string; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+
+/**
+ * PATCH each signal, then re-enrich it when an enrichment input changed. A failed re-enrich restores
+ * the old inputs: the recommendation was built from them, and the restored diff makes the next sync
+ * try again rather than see nothing to do.
+ */
+export async function applySync(patches: PilotPatch[], call: Call, log: (m: string) => void = console.error): Promise<{ patched: number; failed: number }> {
+  let failed = 0;
+  for (const p of patches) {
+    const res = await call(`/signals/${p.id}`, { method: 'PATCH', body: JSON.stringify(p.body) });
+    if (!res.ok) {
+      failed++;
+      log(`${p.sourceId}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+      continue;
+    }
+    if (!p.reenrich) continue;
+    const re = await call(`/signals/${p.id}/enrich`, { method: 'POST', body: '{}' });
+    if (re.ok) continue;
+    failed++;
+    log(`${p.sourceId}: re-enrich failed: HTTP ${re.status} ${(await re.text()).slice(0, 200)}`);
+    const back = await call(`/signals/${p.id}`, { method: 'PATCH', body: JSON.stringify(p.revert) });
+    log(back.ok ? `${p.sourceId}: old values restored; rerun --sync to retry`
+      : `${p.sourceId}: restore failed (HTTP ${back.status}); the recommendation is stale, re-enrich it by hand`);
+  }
+  return { patched: patches.length - failed, failed };
+}
 
 // What signal-enrichment.ts buildOpportunityContext reads from a pilot signal.
 const ENRICHMENT_INPUTS = new Set(['companyName', 'company', 'jobTitle', 'trigger', 'summary', 'sourceUrl']);
@@ -158,8 +188,11 @@ function canonical(value: unknown): string {
 export function planSync(rows: PilotRow[], stored: Map<string, StoredPilotSignal>): { patches: PilotPatch[]; missing: string[] } {
   const patches: PilotPatch[] = [];
   const missing: string[] = [];
+  const seen = new Set<string>();
   for (const row of rows) {
     const want = pilotRowToSignal(row);
+    if (seen.has(want.sourceId)) throw new Error(`duplicate pilot row ${want.sourceId} in the file`);
+    seen.add(want.sourceId);
     const have = stored.get(want.sourceId);
     if (!have) { missing.push(want.sourceId); continue; }
     const haveRaw = (have.rawPayload ?? {}) as Record<string, unknown>;
@@ -169,12 +202,14 @@ export function planSync(rows: PilotRow[], stored: Map<string, StoredPilotSignal
     // PATCH can set a sourceUrl but not clear one, so only a new or different URL is a change.
     if (want.sourceUrl && want.sourceUrl !== have.sourceUrl) changed.push('sourceUrl');
     if (!changed.length) continue;
+    const reenrich = changed.some(k => ENRICHMENT_INPUTS.has(k));
     patches.push({
       id: have.id,
       sourceId: want.sourceId,
       changed,
-      reenrich: changed.some(k => ENRICHMENT_INPUTS.has(k)),
+      reenrich,
       body: { summary: want.summary, rawPayload: want.rawPayload, ...(want.sourceUrl && { sourceUrl: want.sourceUrl }) },
+      ...(reenrich && { revert: { ...(have.summary != null && { summary: have.summary }), rawPayload: have.rawPayload } }),
     });
   }
   return { patches, missing };

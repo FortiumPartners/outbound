@@ -111,6 +111,37 @@ assert.equal(planSync([{ ...rows[0], seat_implied: 'CIO' }], stored).patches[0].
 // A source_url removed from the CSV can't be cleared through PATCH (sourceUrl is a URL or absent),
 // so it must not count as a change, or every sync would re-patch the row forever.
 assert.equal(planSync([{ ...rows[0], source_url: '' }], stored).patches.some((p: { changed: string[] }) => p.changed.includes('sourceUrl')), false);
+// A repeated arm:row in the file is an error for sync, as it is for import: last-write-wins is silent.
+assert.throws(() => planSync([rows[0], rows[0]], stored), /duplicate pilot row/);
+
+// applySync: the enrich POST carries a JSON body (Fastify rejects an empty one sent as
+// application/json), and a failed re-enrich puts the old inputs back, so the next sync sees the
+// diff again and retries both instead of leaving a stale recommendation behind.
+const { applySync } = mod;
+const calls: { path: string; method: string; body?: string }[] = [];
+const fake = (enrichStatus: number) => async (path: string, init: { method: string; body?: string }) => {
+  calls.push({ path, method: init.method, body: init.body });
+  const status = path.endsWith('/enrich') ? enrichStatus : 200;
+  return { ok: status < 300, status, text: async () => '' };
+};
+const renamedPatch = renamed.patches[0];
+assert.ok(renamedPatch.revert, 'a re-enrich patch carries the stored values to restore');
+let out = await applySync([renamedPatch], fake(200));
+assert.deepEqual(out, { patched: 1, failed: 0 });
+assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['PATCH /signals/id-t', 'POST /signals/id-t/enrich']);
+assert.equal(calls[1].body, '{}');
+calls.length = 0;
+out = await applySync([renamedPatch], fake(502));
+assert.deepEqual(out, { patched: 0, failed: 1 });
+assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['PATCH /signals/id-t', 'POST /signals/id-t/enrich', 'PATCH /signals/id-t']);
+assert.equal(JSON.parse(calls[2].body!).rawPayload.company, t.rawPayload.company, 'old inputs restored');
+assert.equal(planSync([{ ...rows[0], company: 'Aceable Inc' }], stored).patches.length, 1, 'restored row is still pending');
+calls.length = 0;
+// A patch that needs no re-enrich is one PATCH and nothing else.
+out = await applySync([sync.patches[0]], fake(502));
+assert.deepEqual(out, { patched: 1, failed: 0 });
+assert.deepEqual(calls.map(c => c.method), ['PATCH']);
+
 // A row in the CSV that was never imported is reported, never silently created by a sync.
 assert.deepEqual(planSync(fixedRows, new Map([[t.sourceId, stored.get(t.sourceId)!]])).missing, ['control:1']);
 // Key order in the stored JSON must not read as a change.
