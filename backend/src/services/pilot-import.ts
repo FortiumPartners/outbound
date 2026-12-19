@@ -102,6 +102,8 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
       ...(isTrigger && { trigger: `${row.deal_type || 'PE deal'} by ${peFirm} (${row.close_date})` }),
       domain,
       peFirm,
+      // Optional column (CPO adds it for the operating-partner match); null when absent or invalid.
+      peFirmDomain: DOMAIN_RE.test(row.pe_firm_domain?.trim() ?? '') ? row.pe_firm_domain.trim().toLowerCase() : null,
       evidenceUrl: httpUrl(row.source_url.trim()) ?? null,
       closeDate: row.close_date,
       dealType: row.deal_type,
@@ -113,15 +115,106 @@ export function pilotRowToSignal(row: PilotRow): PilotSignal {
       notes: row.notes,
       arm,
       row: Number(row.row),
+      // Values from CPO's config/taxonomy.json: seat is the function, title the role within it.
       tags: {
         arm,
         trigger: isTrigger ? 'acquisition' : 'none',
-        ownership: peFirm ? 'pe-backed' : 'unknown',
-        seat,
+        ownership: peFirm ? 'pe_backed' : 'unknown',
+        seat: 'technology',
+        mode: 'interim',
+        title: seat,
         industry: row.industry_naics,
       },
     },
   };
+}
+
+export type StoredPilotSignal = { id: string; summary: string | null; sourceUrl: string | null; rawPayload: unknown };
+export type PilotPatch = {
+  id: string;
+  sourceId: string;
+  changed: string[];
+  /** A changed field feeds buildOpportunityContext, so the stored recommendation is stale. */
+  reenrich: boolean;
+  body: { summary: string; rawPayload: PilotSignal['rawPayload']; sourceUrl?: string };
+  /** On a re-enrich patch: the stored values, put back if the re-enrich fails so the next sync retries. */
+  revert?: { summary?: string; rawPayload: unknown };
+};
+
+type Call = (path: string, init: { method: string; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+
+/**
+ * PATCH each signal, then re-enrich it when an enrichment input changed. A failed re-enrich restores
+ * the old inputs: the recommendation was built from them, and the restored diff makes the next sync
+ * try again rather than see nothing to do.
+ */
+export async function applySync(patches: PilotPatch[], call: Call, log: (m: string) => void = console.error): Promise<{ patched: number; failed: number }> {
+  let failed = 0;
+  for (const p of patches) {
+    const res = await call(`/signals/${p.id}`, { method: 'PATCH', body: JSON.stringify(p.body) });
+    if (!res.ok) {
+      failed++;
+      log(`${p.sourceId}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+      continue;
+    }
+    if (!p.reenrich) continue;
+    const re = await call(`/signals/${p.id}/enrich`, { method: 'POST', body: '{}' });
+    if (re.ok) continue;
+    failed++;
+    log(`${p.sourceId}: re-enrich failed: HTTP ${re.status} ${(await re.text()).slice(0, 200)}`);
+    const back = await call(`/signals/${p.id}`, { method: 'PATCH', body: JSON.stringify(p.revert) });
+    log(back.ok ? `${p.sourceId}: old values restored; rerun --sync to retry`
+      : `${p.sourceId}: restore failed (HTTP ${back.status}); the recommendation is stale, re-enrich it by hand`);
+  }
+  return { patched: patches.length - failed, failed };
+}
+
+// What signal-enrichment.ts buildOpportunityContext reads from a pilot signal.
+const ENRICHMENT_INPUTS = new Set(['companyName', 'company', 'jobTitle', 'trigger', 'summary', 'sourceUrl']);
+
+/** JSON with object keys sorted, so stored key order never reads as a change. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_k, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map(k => [k, (v as Record<string, unknown>)[k]]))
+      : v);
+}
+
+/**
+ * PATCHes that bring imported pilot signals in line with the CSV. The import is create-only, so
+ * this is how a corrected domain or a new column reaches prod. Rows not yet imported are listed
+ * in `missing` and never created here.
+ */
+export function planSync(rows: PilotRow[], stored: Map<string, StoredPilotSignal>): { patches: PilotPatch[]; missing: string[] } {
+  const patches: PilotPatch[] = [];
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const want = pilotRowToSignal(row);
+    if (seen.has(want.sourceId)) throw new Error(`duplicate pilot row ${want.sourceId} in the file`);
+    seen.add(want.sourceId);
+    const have = stored.get(want.sourceId);
+    if (!have) { missing.push(want.sourceId); continue; }
+    const haveRaw = (have.rawPayload ?? {}) as Record<string, unknown>;
+    const keys = [...new Set([...Object.keys(want.rawPayload), ...Object.keys(haveRaw)])].sort();
+    const changed = keys.filter(k => canonical(want.rawPayload[k] ?? null) !== canonical(haveRaw[k] ?? null));
+    if (want.summary !== have.summary) changed.push('summary');
+    // PATCH can set a sourceUrl but not clear one, so only a new or different URL is a change.
+    if (want.sourceUrl && want.sourceUrl !== have.sourceUrl) changed.push('sourceUrl');
+    if (!changed.length) continue;
+    // On a trigger row evidenceUrl is the signal's sourceUrl, which enrichment reads. PATCH can't take a
+    // sourceUrl back, so after a failed re-enrich evidenceUrl is the only diff left to retry from.
+    const reenrich = changed.some(k => ENRICHMENT_INPUTS.has(k) || (k === 'evidenceUrl' && !!want.sourceUrl));
+    patches.push({
+      id: have.id,
+      sourceId: want.sourceId,
+      changed,
+      reenrich,
+      body: { summary: want.summary, rawPayload: want.rawPayload, ...(want.sourceUrl && { sourceUrl: want.sourceUrl }) },
+      ...(reenrich && { revert: { ...(have.summary != null && { summary: have.summary }), rawPayload: have.rawPayload } }),
+    });
+  }
+  return { patches, missing };
 }
 
 /** Signals to create, skipping sourceIds already imported. A repeated sourceId in the file is an error. */

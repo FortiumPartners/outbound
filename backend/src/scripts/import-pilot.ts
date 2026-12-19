@@ -3,12 +3,15 @@
  * enriched like any other signal. Idempotent: rows whose (source, sourceId) already exist
  * are skipped. Dry run by default; --apply posts.
  *
+ * --sync instead PATCHes already-imported rows whose CSV content changed (a confirmed domain, a
+ * new column, a taxonomy change) and reports CSV rows that were never imported. Still dry by default.
+ *
  * Env: OUTBOUND_API_URL (default the prod API), SCOUT_API_KEY (bearer token).
- * Usage: tsx src/scripts/import-pilot.ts <pilot.csv> [--apply]
+ * Usage: tsx src/scripts/import-pilot.ts <pilot.csv> [--sync] [--apply]
  * Exit 1 if any row fails, so a partial import never reads as done.
  */
 import { readFile } from 'node:fs/promises';
-import { parseCsv, planImport } from '../services/pilot-import.js';
+import { applySync, parseCsv, planImport, planSync, type StoredPilotSignal } from '../services/pilot-import.js';
 import { PILOT_SOURCE } from '../services/pilot.js';
 
 const API = (process.env.OUTBOUND_API_URL ?? 'https://outbound-ikby.onrender.com').replace(/\/$/, '');
@@ -22,24 +25,40 @@ async function api(path: string, init: RequestInit = {}): Promise<Response> {
   });
 }
 
-async function existingSourceIds(): Promise<Set<string>> {
-  const ids = new Set<string>();
+async function existingSignals(): Promise<Map<string, StoredPilotSignal>> {
+  const bySourceId = new Map<string, StoredPilotSignal>();
   for (let page = 1; ; page++) {
     const res = await api(`/signals?source=${encodeURIComponent(PILOT_SOURCE)}&limit=100&page=${page}`);
     if (!res.ok) throw new Error(`listing existing pilot signals failed: HTTP ${res.status}`);
-    const body = (await res.json()) as { data: { sourceId: string | null }[]; pagination: { total: number } };
-    for (const s of body.data) if (s.sourceId) ids.add(s.sourceId);
-    if (page * 100 >= body.pagination.total) return ids;
+    const body = (await res.json()) as { data: (StoredPilotSignal & { sourceId: string | null })[]; pagination: { total: number } };
+    for (const s of body.data) if (s.sourceId) bySourceId.set(s.sourceId, s);
+    if (page * 100 >= body.pagination.total) return bySourceId;
   }
+}
+
+async function sync(file: string, apply: boolean): Promise<void> {
+  const rows = parseCsv(await readFile(file, 'utf8'));
+  const { patches, missing } = planSync(rows, await existingSignals());
+  console.log(`rows=${rows.length} toPatch=${patches.length} notImported=${missing.length} apply=${apply}`);
+  for (const p of patches) console.log(`  ${p.sourceId}: ${p.changed.join(', ')}${p.reenrich ? ' (re-enrich)' : ''}`);
+  if (missing.length) {
+    console.error(`not imported (run without --sync first): ${missing.join(', ')}`);
+    process.exitCode = 1;
+  }
+  if (!apply) return;
+  const { patched, failed } = await applySync(patches, api);
+  console.log(`patched=${patched} failed=${failed}`);
+  if (failed) process.exitCode = 1;
 }
 
 async function main(): Promise<void> {
   const file = process.argv[2];
-  if (!file) throw new Error('usage: import-pilot.ts <pilot.csv> [--apply]');
+  if (!file) throw new Error('usage: import-pilot.ts <pilot.csv> [--sync] [--apply]');
   const apply = process.argv.includes('--apply');
+  if (process.argv.includes('--sync')) return sync(file, apply);
 
   const rows = parseCsv(await readFile(file, 'utf8'));
-  const existing = await existingSourceIds();
+  const existing = new Set((await existingSignals()).keys());
   const { toCreate, skipped } = planImport(rows, existing);
   const byArm = (arm: string) => toCreate.filter(s => s.rawPayload.arm === arm).length;
   console.log(`rows=${rows.length} existing=${skipped.length} toCreate=${toCreate.length} (trigger ${byArm('trigger')}, control ${byArm('control')}) apply=${apply}`);
