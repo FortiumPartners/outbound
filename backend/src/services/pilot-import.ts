@@ -202,7 +202,9 @@ export function planSync(rows: PilotRow[], stored: Map<string, StoredPilotSignal
     // PATCH can set a sourceUrl but not clear one, so only a new or different URL is a change.
     if (want.sourceUrl && want.sourceUrl !== have.sourceUrl) changed.push('sourceUrl');
     if (!changed.length) continue;
-    const reenrich = changed.some(k => ENRICHMENT_INPUTS.has(k));
+    // On a trigger row evidenceUrl is the signal's sourceUrl, which enrichment reads. PATCH can't take a
+    // sourceUrl back, so after a failed re-enrich evidenceUrl is the only diff left to retry from.
+    const reenrich = changed.some(k => ENRICHMENT_INPUTS.has(k) || (k === 'evidenceUrl' && !!want.sourceUrl));
     patches.push({
       id: have.id,
       sourceId: want.sourceId,

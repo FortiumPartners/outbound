@@ -136,6 +136,16 @@ assert.deepEqual(out, { patched: 0, failed: 1 });
 assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['PATCH /signals/id-t', 'POST /signals/id-t/enrich', 'PATCH /signals/id-t']);
 assert.equal(JSON.parse(calls[2].body!).rawPayload.company, t.rawPayload.company, 'old inputs restored');
 assert.equal(planSync([{ ...rows[0], company: 'Aceable Inc' }], stored).patches.length, 1, 'restored row is still pending');
+// A source_url change on a trigger row: PATCH can't take back a sourceUrl, so after a failed
+// re-enrich the restored row differs only in rawPayload.evidenceUrl (the same URL). That still has
+// to ask for a re-enrich, or the retry rewrites the payload and leaves the stale recommendation.
+const newUrl = 'https://www.prnewswire.com/new.html';
+const urlPatch = planSync([{ ...rows[0], source_url: newUrl }], stored).patches[0];
+assert.equal(urlPatch.reenrich, true);
+const afterRevert = new Map([[t.sourceId, { ...stored.get(t.sourceId)!, sourceUrl: newUrl }]]);
+const retry = planSync([{ ...rows[0], source_url: newUrl }], afterRevert).patches[0];
+assert.deepEqual(retry.changed, ['evidenceUrl']);
+assert.equal(retry.reenrich, true, 'evidenceUrl mirrors a trigger row sourceUrl, which enrichment reads');
 calls.length = 0;
 // A patch that needs no re-enrich is one PATCH and nothing else.
 out = await applySync([sync.patches[0]], fake(502));
