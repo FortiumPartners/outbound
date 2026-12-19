@@ -134,8 +134,13 @@ export type PilotPatch = {
   id: string;
   sourceId: string;
   changed: string[];
+  /** A changed field feeds buildOpportunityContext, so the stored recommendation is stale. */
+  reenrich: boolean;
   body: { summary: string; rawPayload: PilotSignal['rawPayload']; sourceUrl?: string };
 };
+
+// What signal-enrichment.ts buildOpportunityContext reads from a pilot signal.
+const ENRICHMENT_INPUTS = new Set(['companyName', 'company', 'jobTitle', 'trigger', 'summary', 'sourceUrl']);
 
 /** JSON with object keys sorted, so stored key order never reads as a change. */
 function canonical(value: unknown): string {
@@ -161,12 +166,14 @@ export function planSync(rows: PilotRow[], stored: Map<string, StoredPilotSignal
     const keys = [...new Set([...Object.keys(want.rawPayload), ...Object.keys(haveRaw)])].sort();
     const changed = keys.filter(k => canonical(want.rawPayload[k] ?? null) !== canonical(haveRaw[k] ?? null));
     if (want.summary !== have.summary) changed.push('summary');
-    if ((want.sourceUrl ?? null) !== have.sourceUrl) changed.push('sourceUrl');
+    // PATCH can set a sourceUrl but not clear one, so only a new or different URL is a change.
+    if (want.sourceUrl && want.sourceUrl !== have.sourceUrl) changed.push('sourceUrl');
     if (!changed.length) continue;
     patches.push({
       id: have.id,
       sourceId: want.sourceId,
       changed,
+      reenrich: changed.some(k => ENRICHMENT_INPUTS.has(k)),
       body: { summary: want.summary, rawPayload: want.rawPayload, ...(want.sourceUrl && { sourceUrl: want.sourceUrl }) },
     });
   }

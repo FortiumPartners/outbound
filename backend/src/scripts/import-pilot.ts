@@ -40,7 +40,7 @@ async function sync(file: string, apply: boolean): Promise<void> {
   const rows = parseCsv(await readFile(file, 'utf8'));
   const { patches, missing } = planSync(rows, await existingSignals());
   console.log(`rows=${rows.length} toPatch=${patches.length} notImported=${missing.length} apply=${apply}`);
-  for (const p of patches) console.log(`  ${p.sourceId}: ${p.changed.join(', ')}`);
+  for (const p of patches) console.log(`  ${p.sourceId}: ${p.changed.join(', ')}${p.reenrich ? ' (re-enrich)' : ''}`);
   if (missing.length) {
     console.error(`not imported (run without --sync first): ${missing.join(', ')}`);
     process.exitCode = 1;
@@ -49,9 +49,17 @@ async function sync(file: string, apply: boolean): Promise<void> {
   let failed = 0;
   for (const p of patches) {
     const res = await api(`/signals/${p.id}`, { method: 'PATCH', body: JSON.stringify(p.body) });
-    if (res.ok) continue;
+    if (!res.ok) {
+      failed++;
+      console.error(`${p.sourceId}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+      continue;
+    }
+    if (!p.reenrich) continue;
+    // The recommendation was built from the old values; rebuild it from the patched ones.
+    const re = await api(`/signals/${p.id}/enrich`, { method: 'POST' });
+    if (re.ok) continue;
     failed++;
-    console.error(`${p.sourceId}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    console.error(`${p.sourceId}: patched, but re-enrich failed: HTTP ${re.status} ${(await re.text()).slice(0, 200)}`);
   }
   console.log(`patched=${patches.length - failed} failed=${failed}`);
   if (failed) process.exitCode = 1;

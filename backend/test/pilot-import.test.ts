@@ -102,6 +102,15 @@ assert.equal(sync.patches[0].id, 'id-c');
 assert.deepEqual(sync.patches[0].changed, ['domain', 'tags']);
 assert.equal(sync.patches[0].body.rawPayload.domain, 'profitoptics.com');
 assert.equal('sourceUrl' in sync.patches[0].body, false, 'control PATCH never sets a sourceUrl');
+// Domain, notes and tags don't feed enrichment, so no re-enrich is asked for.
+assert.equal(sync.patches[0].reenrich, false);
+// A change to anything enrichment reads (company, seat -> jobTitle, trigger, summary) asks for one.
+const renamed = planSync([{ ...rows[0], company: 'Aceable Inc' }], stored);
+assert.equal(renamed.patches[0].reenrich, true);
+assert.equal(planSync([{ ...rows[0], seat_implied: 'CIO' }], stored).patches[0].reenrich, true);
+// A source_url removed from the CSV can't be cleared through PATCH (sourceUrl is a URL or absent),
+// so it must not count as a change, or every sync would re-patch the row forever.
+assert.equal(planSync([{ ...rows[0], source_url: '' }], stored).patches.some((p: { changed: string[] }) => p.changed.includes('sourceUrl')), false);
 // A row in the CSV that was never imported is reported, never silently created by a sync.
 assert.deepEqual(planSync(fixedRows, new Map([[t.sourceId, stored.get(t.sourceId)!]])).missing, ['control:1']);
 // Key order in the stored JSON must not read as a change.
